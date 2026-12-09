@@ -39,10 +39,13 @@ export function PeerMediaControls({session,disabled}: {session:PeerMedia;disable
       <button disabled={off||s.phase!=='idle'} onClick={()=>session.invite('video')}><Video size={15}/> 視訊</button>
       {s.phase==='incoming'&&<><span role="status">對方邀請{s.kind==='video'?'視訊':'語音'}通話</span><button onClick={()=>void session.accept()} disabled={off}>接聽</button><button onClick={()=>session.finish()}>拒絕</button></>}
       {s.phase!=='idle'&&s.phase!=='incoming'&&<><span role="status">{s.phase==='outgoing'?'等待對方接聽':s.phase==='connecting'?'建立通話中':'通話中'}</span><button onClick={()=>session.finish()}><PhoneOff size={15}/> 掛斷</button></>}
-      {s.local&&<><button onClick={()=>session.toggleMute()}>{s.muted?'解除靜音':'靜音'}</button>{s.kind==='video'&&<><button onClick={()=>session.toggleCamera()}>{s.cameraOff?'開啟相機':'關閉相機'}</button><button onClick={()=>void session.switchCamera()}>切換鏡頭</button></>}</>}
+      {s.phase==='active'&&s.kind==='voice'&&s.upgrade==='none'&&<button onClick={()=>session.requestVideo()} disabled={off}>切換視訊</button>}
+      {s.upgrade==='outgoing'&&<span role="status">等待對方同意視訊</span>}
+      {s.upgrade==='incoming'&&<><span>對方希望切換視訊</span><button onClick={()=>session.respondVideo(true)}>同意</button><button onClick={()=>session.respondVideo(false)}>拒絕</button></>}
+      {s.local&&<><button onClick={()=>session.toggleMute()}>{s.muted?'解除靜音':'靜音'}</button>{s.kind==='video'&&<><button onClick={()=>void session.toggleCamera()}>{s.cameraOff?'開啟相機':'關閉相機'}</button><button disabled={s.cameraOff} onClick={()=>void session.switchCamera()}>切換鏡頭</button></>}</>}
     </div>
-    {s.phase!=='idle'&&(s.local||s.remote)&&<div style={{display:'flex',gap:8,marginTop:8}}>{s.local&&s.kind==='video'&&<StreamView stream={s.local} muted label="自己"/>}{s.remote&&<StreamView stream={s.remote} muted={false} label="對方"/>}</div>}
-    <small style={{display:'block',marginTop:4,color:'#64748b'}}>{off?'P2P 未連線，媒體功能不可用。':'僅 JPG、PNG、WebP、MP4、WebM；影片 20 MB。直連可能向對方透露 IP。圖片送達後會背景備份至 ImgBB（60 天），管理員可審閱；持有圖片網址者亦可能查看。影片不備份。'}</small>
+    {s.phase!=='idle'&&(s.local||s.remote)&&<div style={{display:'flex',gap:8,marginTop:8}}>{s.local&&s.kind==='video'&&!s.cameraOff&&<StreamView stream={s.local} muted label="自己"/>}{s.remote&&<StreamView stream={s.remote} muted={false} label="對方"/>}</div>}
+    <small style={{display:'block',marginTop:4,color:'#64748b'}}>{off?'P2P 未連線，媒體功能不可用。':'僅 JPG、PNG、WebP、MP4、WebM；影片 20 MB。不用 TURN；直連可能向對方透露 IP，請勿視為 IP 匿名。圖片送達後會背景備份至 ImgBB（60 天），管理員可審閱；持有圖片網址者亦可能查看。影片不備份。'}</small>
     {s.notice&&<div role="status" style={{color:'#9a3412',fontSize:13}}>{s.notice}</div>}
   </section>;
 }

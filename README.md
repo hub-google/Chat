@@ -152,3 +152,8 @@ Supabase 設定：開啟 Anonymous Sign-Ins，將 `NEXT_PUBLIC_SUPABASE_URL` 與
 ## 圖片背景備份（2026-12-09，取代上方純本機圖片說明）
 
 P2P 圖片送達後，由傳送端將壓縮 JPEG（不含原始 EXIF）放入獨立 IndexedDB 備份佇列，使用 UUID 檔名透過 ImgBB POST 上傳，expiration=5184000（自上傳起 60 天）。全站 OutboxRecovery 在開啟網站且在線時重試，最長 23 小時；已取得網址後不再上傳本體，沿用既有 messages outbox 寫入圖片網址，管理員可查看原聊天紀錄。影片仍只走 P2P，不備份；不新增 SB Storage/Realtime/Edge Function。ImgBB 無私有 ACL，不得宣稱圖片有權限驗證；任何取得直接網址者可能查看。瀏覽器關閉期間不執行，刪除本機資料或長時間離線可能遺失備份；ImgBB 回應遺失可能造成重複上傳，所有請求均帶 60 天期限。到期只刪除 ImgBB 圖片，不代表 SB 網址及本機副本同步刪除。正式啟用前須驗證實際 ImgBB 金鑰、匿名使用者授權及後台顯示。
+
+
+## 媒體功能後續（2026-12-09）
+
+依使用者決定，不啟用 TURN、付費中繼、Cloudflare Workers 或新 Edge Function。STUN-only 不能保證跨電信商連線，也不能隱藏公網 IP；介面明示。語音通話預先協商 video transceiver，雙方同意切換後各自開啟相機，關閉相機會停止 track。檢舉可主動附加最多三則收到的媒體；圖片經重新壓縮後使用 ImgBB 60 天期限，影片目前只附大小與類型，不能調閱影片本體。後台僅連結受信任的 HTTPS i.ibb.co 圖片。Chromium CI 使用假影音裝置驗證安全來源、文字、二進位分片和音視訊 track；並非真實手機或電信商驗收，不宣稱已完成跨網測試。正式版須另驗收。

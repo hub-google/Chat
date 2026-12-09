@@ -9,7 +9,7 @@ export type MediaType = typeof TYPES[number];
 export type MediaItem = { id: string; blob: Blob; mime: MediaType; own: boolean; timestamp: number };
 type Kind = 'voice' | 'video';
 type Phase = 'idle' | 'incoming' | 'outgoing' | 'connecting' | 'active';
-type State = { ready: boolean; phase: Phase; kind: Kind; local: MediaStream | null; remote: MediaStream | null; muted: boolean; cameraOff: boolean; busy: boolean; notice: string; items: MediaItem[] };
+type State = { ready: boolean; phase: Phase; kind: Kind; local: MediaStream | null; remote: MediaStream | null; muted: boolean; cameraOff: boolean; upgrade: 'none' | 'incoming' | 'outgoing'; busy: boolean; notice: string; items: MediaItem[] };
 type Header = { id: string; mime: MediaType; size: number };
 const uuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v);
 export function validHeader(v: unknown): v is Header {
@@ -92,7 +92,7 @@ async function loadMedia(scope: string): Promise<MediaItem[]> {
 }
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 export class PeerMedia {
-  private state: State = { ready:false, phase:'idle', kind:'voice', local:null, remote:null, muted:false, cameraOff:false, busy:false, notice:'', items:[] };
+  private state: State = { ready:false, phase:'idle', kind:'voice', local:null, remote:null, muted:false, cameraOff:false, upgrade:'none', busy:false, notice:'', items:[] };
   private listeners = new Set<() => void>();
   private closed = false;
   private inbound: { header: Header; chunks: ArrayBuffer[]; bytes: number; timeout: ReturnType<typeof setTimeout> } | null = null;
@@ -104,6 +104,9 @@ export class PeerMedia {
   private pc: RTCPeerConnection | null = null;
   private callTimer: ReturnType<typeof setTimeout> | null = null;
   private lastInvite = 0;
+  private upgradeTimer: ReturnType<typeof setTimeout> | null = null;
+  private cameraBusy = false;
+  private lastUpgrade = 0;
   constructor(private channel: RTCDataChannel, private scope: string) {
     channel.binaryType = 'arraybuffer';
     channel.onopen = () => this.patch({ready:true});
@@ -206,10 +209,20 @@ export class PeerMedia {
     }
     if (id!==this.callId) return;
     if (msg.type==='end') { this.finish('通話已結束',false); return; }
+    if (msg.type==='upgrade-request') {
+      if (this.state.phase!=='active' || this.state.kind!=='voice' || this.state.upgrade!=='none' || now-this.lastUpgrade<15000) { this.send({type:'upgrade-no',id}); return; }
+      this.lastUpgrade=now; this.patch({upgrade:'incoming'}); this.armUpgrade(); return;
+    }
+    if (msg.type==='upgrade-no' && this.state.upgrade==='outgoing') {
+      this.clearUpgrade(); this.patch({notice:'對方未接受視訊切換'}); return;
+    }
+    if (msg.type==='upgrade-yes' && this.state.phase==='active' && this.state.upgrade==='outgoing' && this.state.kind==='voice') {
+      this.clearUpgrade(); this.patch({kind:'video',cameraOff:true,notice:'已切換視訊，可自行開啟相機'}); return;
+    }
     if (msg.type==='accept' && this.state.phase==='outgoing') {
       this.patch({phase:'connecting'}); this.arm(45_000);
       try {
-        const pc=await this.setupCall(id);
+        const pc=await this.setupCall(id,true);
         if (!pc) return;
         await pc.setLocalDescription(await pc.createOffer());
         await this.gather(pc);
@@ -248,10 +261,12 @@ export class PeerMedia {
     if(this.callTimer) clearTimeout(this.callTimer);
     this.callTimer=setTimeout(()=>this.finish('通話逾時'),ms);
   }
-  private async setupCall(id:string) {
+  private async setupCall(id:string, offerer=false) {
     const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:this.state.kind==='video'?{width:{ideal:640,max:1280},height:{ideal:480,max:720},frameRate:{ideal:24,max:30}}:false});
     if (this.callId!==id || this.closed) { stream.getTracks().forEach(t=>t.stop()); return null; }
-    const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+    let pc: RTCPeerConnection;
+    try { pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]}); }
+    catch(error) { stream.getTracks().forEach(t=>t.stop()); throw error; }
     this.pc=pc;
     this.patch({local:stream});
     const remote=new MediaStream();
@@ -262,6 +277,8 @@ export class PeerMedia {
       if(['failed','closed','disconnected'].includes(pc.connectionState))this.finish('通話連線中斷');
     };
     stream.getTracks().forEach(track=>pc.addTrack(track,stream));
+    // Reserve a video m-line during voice calls. No camera access until explicit consent.
+    if (offerer && this.state.kind==='voice') pc.addTransceiver('video',{direction:'sendrecv'});
     return pc;
   }
   private async gather(pc:RTCPeerConnection) {
@@ -273,15 +290,51 @@ export class PeerMedia {
     this.state.local?.getAudioTracks().forEach(t=>{t.enabled=!muted;});
     this.patch({muted});
   }
-  toggleCamera() {
-    const cameraOff=!this.state.cameraOff;
-    this.state.local?.getVideoTracks().forEach(t=>{t.enabled=!cameraOff;});
-    this.patch({cameraOff});
+  private clearUpgrade() {
+    if(this.upgradeTimer)clearTimeout(this.upgradeTimer);
+    this.upgradeTimer=null;this.patch({upgrade:'none'});
+  }
+  private armUpgrade() {
+    if(this.upgradeTimer)clearTimeout(this.upgradeTimer);
+    this.upgradeTimer=setTimeout(()=>{if(this.state.upgrade==='incoming'&&this.callId)this.send({type:'upgrade-no',id:this.callId});this.clearUpgrade();},30000);
+  }
+  requestVideo() {
+    if(!this.callId || this.state.phase!=='active'||this.state.kind!=='voice'||this.state.upgrade!=='none')return;
+    if(this.send({type:'upgrade-request',id:this.callId})){this.patch({upgrade:'outgoing'});this.armUpgrade();}
+  }
+  respondVideo(yes:boolean) {
+    if(!this.callId || this.state.upgrade!=='incoming'||this.state.phase!=='active')return;
+    const ok=this.send({type:yes?'upgrade-yes':'upgrade-no',id:this.callId});
+    this.clearUpgrade();
+    if(yes&&ok)this.patch({kind:'video',cameraOff:true,notice:'已切換視訊，可自行開啟相機'});
+  }
+  async toggleCamera() {
+    const id=this.callId, pc=this.pc, local=this.state.local;
+    if(!id || !pc || !local || this.state.kind!=='video'||this.cameraBusy)return;
+    const sender=pc.getTransceivers().find(t=>t.receiver.track.kind==='video')?.sender;
+    if(!sender)return;
+    this.cameraBusy=true;
+    try {
+      const old=local.getVideoTracks()[0];
+      if(old){
+        await sender.replaceTrack(null);old.stop();local.removeTrack(old);
+        if(this.callId===id)this.patch({cameraOff:true,local:new MediaStream(local.getTracks())});
+      }else{
+        const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{width:{ideal:640,max:1280},height:{ideal:480,max:720},frameRate:{ideal:24,max:30}}});
+        const track=stream.getVideoTracks()[0];
+        if(!track||this.callId!==id||this.pc!==pc){stream.getTracks().forEach(t=>t.stop());return;}
+        try{await sender.replaceTrack(track);}catch(e){track.stop();throw e;}
+        if(this.callId!==id){track.stop();return;}
+        local.addTrack(track);this.patch({cameraOff:false,local:new MediaStream(local.getTracks())});
+      }
+    }catch{if(this.callId===id)this.patch({notice:'無法切換相機，請檢查裝置權限'});}
+    finally{this.cameraBusy=false;}
   }
   async switchCamera() {
     const id=this.callId, pc=this.pc, local=this.state.local;
     const old=local?.getVideoTracks()[0];
-    if(!id || !pc || !local || !old)return;
+    if(!id || !pc || !local || !old || this.cameraBusy)return;
+    this.cameraBusy=true;
     try {
       const facing=old.getSettings().facingMode==='environment'?'user':'environment';
       const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:facing},width:{ideal:640,max:1280},height:{ideal:480,max:720}}});
@@ -293,12 +346,13 @@ export class PeerMedia {
       if(this.callId!==id){next.stop();return;}
       next.enabled=!this.state.cameraOff;old.stop();local.removeTrack(old);local.addTrack(next);
       this.patch({local:new MediaStream(local.getTracks())});
-    }catch{this.patch({notice:'此裝置無法切換鏡頭'});}
+    }catch{if(this.callId===id)this.patch({notice:'此裝置無法切換鏡頭'});}finally{this.cameraBusy=false;}
   }
   finish(notice='通話已結束',notify=true) {
     const id=this.callId;this.callId=null;
     if(id && notify)this.send({type:'end',id});
     if(this.callTimer)clearTimeout(this.callTimer);
+    this.clearUpgrade();
     this.state.local?.getTracks().forEach(t=>t.stop());
     this.pc?.close();this.pc=null;
     this.patch({phase:'idle',local:null,remote:null,muted:false,cameraOff:false,notice});

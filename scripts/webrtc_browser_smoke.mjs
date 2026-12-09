@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import ts from 'typescript';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const timeout = (ms, label) => new Promise((_, reject) =>
@@ -29,9 +30,16 @@ const script = String.raw`(async () => {
 
   const a = new RTCPeerConnection({ iceServers: [] });
   const b = new RTCPeerConnection({ iceServers: [] });
+  const stream = await navigator.mediaDevices.getUserMedia({audio:true,video:true});
   try {
+    const tracks = new Set();
+    b.ontrack=e=>tracks.add(e.track.kind);
+    stream.getTracks().forEach(t=>a.addTrack(t,stream));
+    let incoming;
     const received = new Promise((resolve) => {
       b.ondatachannel = (event) => {
+        incoming=event.channel;
+        incoming.binaryType='arraybuffer';
         event.channel.onmessage = (message) => resolve(message.data);
       };
     });
@@ -69,15 +77,34 @@ const script = String.raw`(async () => {
     const latencyMs = Math.round(performance.now() - start);
     if (delivered !== 'TUNNEL-P2P-BROWSER-OK') throw new Error('Message corrupted in P2P channel');
     if (latencyMs > 1000) throw new Error('Local P2P delivery exceeded one second');
-    return { passed: true, latencyMs, stateA: a.connectionState, stateB: b.connectionState };
+    const payload = new Uint8Array(16 * 1024).map((_,i)=>i%251);
+    const chunks = [];
+    const binary = new Promise(resolve=>{incoming.onmessage=e=>{chunks.push(new Uint8Array(e.data));if(chunks.length===8)resolve(chunks);};});
+    for(let i=0;i<8;i++)dataChannel.send(payload);
+    await deadline(binary,5000,'binary media chunks');
+    if(chunks.some(c=>c.length!==payload.length||c.some((v,i)=>v!==payload[i])))throw Error('binary data corrupted');
+    await deadline(new Promise(resolve=>{const t=setInterval(()=>{if(tracks.has('audio')&&tracks.has('video')){clearInterval(t);resolve();}},50);}),5000,'audio/video tracks');
+    const stats=await b.getStats();
+    const kinds=[...tracks];
+    if(kinds.length!==2)throw Error('missing audio/video');
+    // Exercise the application header validation directly from the source module.
+    const {validHeader}=await import('/peer-media.js');
+    const id='d5b0a6ed-b631-45a3-b990-000000000001';
+    if(!validHeader({id,mime:'video/mp4',size:128})||validHeader({id,mime:'application/pdf',size:128}))throw Error('media header validation failed');
+    return { passed: true, latencyMs, chunks:chunks.length, kinds, stats:stats.size, stateA: a.connectionState, stateB: b.connectionState };
   } finally {
+    stream.getTracks().forEach(t=>t.stop());
     a.close();
     b.close();
   }
 })()`;
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunnel-chrome-'));
-const server = createServer((_request, response) => {
+const mediaCode=ts.transpileModule(fs.readFileSync(new URL('../src/lib/peerMedia.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText.replace(/from ['"]\.\/imageBackup['"]/g,"from '/backup-stub.js'");
+const server = createServer((request, response) => {
+  if(request.url==='/peer-media.js'||request.url==='/backup-stub.js'){
+    response.writeHead(200,{'Content-Type':'text/javascript'});response.end(request.url==='/peer-media.js'?mediaCode:'export async function queueImageBackup() {}');return;
+  }
   response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
   response.end('<!doctype html><html lang="en"><title>Tunnel P2P Browser Smoke</title></html>');
 });
@@ -91,6 +118,7 @@ try {
   const localPort = server.address().port;
   chrome = spawn(browserPath, [
     '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
+    '--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream',
     '--disable-background-networking', '--disable-extensions', '--disable-component-update',
     '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
     '--user-data-dir=' + dir, 'http://127.0.0.1:' + localPort,
@@ -118,7 +146,7 @@ try {
     fetch('http://127.0.0.1:' + chromePort + '/json').then((res) => res.json()),
     timeout(6000, 'DevTools page enumeration'),
   ]);
-  const tab = pages.find((page) => page.type === 'page');
+  const tab = pages.find((page) => page.type === 'page' && page.url.startsWith('http://127.0.0.1:')) || pages.find(page=>page.type==='page');
   if (!tab?.webSocketDebuggerUrl) throw new Error('No Chrome page target available');
 
   socket = new WebSocket(tab.webSocketDebuggerUrl);
@@ -147,14 +175,22 @@ try {
     socket.send(JSON.stringify({ id: next, method, params }));
   });
 
+  await command('Page.navigate',{url:'http://127.0.0.1:'+localPort});
+  const readyUntil=Date.now()+12000;
+  let ready=false;
+  while(Date.now()<readyUntil){
+    const check=await command('Runtime.evaluate',{expression:"location.origin === 'http://127.0.0.1:"+localPort+"' && document.readyState === 'complete' && isSecureContext && typeof RTCPeerConnection === 'function'",returnByValue:true}).catch(()=>null);
+    if(check?.result?.value===true){ready=true;break;}await sleep(150);
+  }
+  if(!ready)throw Error('Secure localhost browser page did not initialize');
   const report = await Promise.race([
     command('Runtime.evaluate', { expression: script, awaitPromise: true, returnByValue: true }),
-    timeout(22000, 'WebRTC browser test'),
+    timeout(45000, 'WebRTC browser test'),
   ]);
   if (report.exceptionDetails) throw new Error(report.exceptionDetails.text +
     ': ' + (report.exceptionDetails.exception?.description || 'unknown browser error'));
   if (report.result?.value?.passed !== true) throw new Error('Browser test returned no successful result');
-  console.log('PASS: real Chromium peer-to-peer DataChannel message, ' +
+  console.log('PASS: real Chromium P2P text, binary chunks, audio/video tracks and media validation, ' +
     JSON.stringify(report.result.value));
 } catch (error) {
   console.error('FAIL: Chrome/WebRTC browser smoke:', error);

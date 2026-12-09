@@ -10,6 +10,7 @@ import { Send, LogOut, CheckCircle2, CheckCheck, Sparkles, AlertTriangle } from 
 import type { StoredChatMessage } from '../lib/idb';
 import { OUTBOX_UPDATED, stageMessage, uploadStagedMessage, type OutboxResult } from '../lib/messageOutbox';
 import type { PeerMedia } from '../lib/peerMedia';
+import { evidenceImage, trustedEvidenceUrl, type ReportEvidence } from '../lib/reportEvidence';
 import { PeerMediaControls, PeerMediaHistory } from './PeerMediaPanel';
 import { getUserId } from '../lib/user';
 import Image from 'next/image';
@@ -38,6 +39,8 @@ export function ChatWindow() {
   const [notice, setNotice] = useState('');
   
   const [showReport, setShowReport] = useState(false);
+  const [attachEvidence, setAttachEvidence] = useState(false);
+  const [reportBusy, setReportBusy] = useState(false);
   const [reportReason, setReportReason] = useState('spam');
   const [reportDetails, setReportDetails] = useState('');
   
@@ -478,12 +481,24 @@ export function ChatWindow() {
   };
 
   const submitReport = async () => {
-    if (!matchId || !myUserId.current) return;
+    if (!matchId || !myUserId.current || reportBusy) return;
+    setReportBusy(true);
+    try {
     const { data: matchData } = await supabase.from('matches').select('participants').eq('id', matchId).single();
     const targetId = matchData?.participants?.find((p: string) => p !== myUserId.current);
     if (!targetId) return;
 
-    const snapshot = messages.length > 0 ? messages.slice(-10) : [];
+    const snapshot: Array<{sender:string;text?:string;imageUrl?:string}> = messages.slice(-10).map(m=>({sender:m.sender,text:m.text,...(trustedEvidenceUrl(m.imageUrl)?{imageUrl:trustedEvidenceUrl(m.imageUrl)!}:{})}));
+    if (attachEvidence) {
+      const candidates=mediaSession?.snapshot().items.filter(item=>!item.own).slice(-3)??[];
+      const extra:ReportEvidence[]=[];
+      for(const item of candidates){
+        if(item.mime.startsWith('video/')){extra.push({sender:'peer',text:'收到影片（'+Math.ceil(item.blob.size/1024)+' KB；未上傳影片本體）'});continue;}
+        const archived=snapshot.find(m=>m.imageUrl&&messages.some(x=>x.id===item.id&&x.imageUrl===m.imageUrl));
+        if(!archived)extra.push(await evidenceImage(item));
+      }
+      snapshot.push(...extra);
+    }
     const { error } = await supabase.from('chat_reports').insert({
       reporter_id: myUserId.current,
       target_id: targetId,
@@ -493,11 +508,14 @@ export function ChatWindow() {
       context_snapshot: snapshot
     });
     
-    if (error) setNotice(`檢舉失敗：${error.message}`);
-    else setNotice('已送出檢舉，管理員將盡快處理。');
+    if (error) throw new Error(error.message);
+    setNotice('已送出檢舉，管理員將盡快處理。');
     
     setShowReport(false);
     setReportDetails('');
+    setAttachEvidence(false);
+    } catch(error) { setNotice(error instanceof Error ? '檢舉失敗：'+error.message : '檢舉失敗'); }
+    finally { setReportBusy(false); }
   };
 
   async function handleSendText(text: string): Promise<boolean> {
@@ -656,9 +674,10 @@ export function ChatWindow() {
             </select>
             <textarea value={reportDetails} onChange={e => setReportDetails(e.target.value)} placeholder="請描述詳細情況..." style={{ width: '100%', padding: '8px', height: '80px', marginBottom: '12px', color: 'black' }} />
             <p style={{ fontSize: 12, color: '#666' }}>送出檢舉時，將會一併夾帶最近 10 則對話紀錄供管理員審核。</p>
+            <label style={{display:'block',fontSize:13,color:'#334155',marginBottom:12}}><input type="checkbox" checked={attachEvidence} disabled={reportBusy} onChange={e=>setAttachEvidence(e.target.checked)} /> 附加最近 3 則收到的媒體證據（圖片上傳 ImgBB 60 天；影片僅附註資訊）</label>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
               <button onClick={() => setShowReport(false)} style={{ padding: '8px 16px', background: '#f5f5f5', border: 'none', borderRadius: '4px', cursor: 'pointer', color: 'black' }}>取消</button>
-              <button onClick={submitReport} style={{ padding: '8px 16px', background: '#ef4444', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}>送出檢舉</button>
+              <button disabled={reportBusy} onClick={()=>void submitReport()} style={{ padding: '8px 16px', background: '#ef4444', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}>送出檢舉</button>
             </div>
           </div>
         </div>

@@ -233,7 +233,7 @@ export class WebRTCManager {
       }
     };
     this.dataChannel.onclose = () => {
-      if (!this.closing) this.onConnectionState('closed');
+      if (!this.closing) { this.media?.close(); this.onConnectionState('closed'); }
     };
   }
 
