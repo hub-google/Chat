@@ -1,0 +1,32 @@
+name: CHAT local P2P media stress (10, 50, 100 users)
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/media-stress.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk
+      - name: Concurrent actual PeerMedia voice sessions without SB
+        env:
+          CHAT_STRESS: '1'
+        run: node scripts/webrtc_browser_smoke.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chat-p2p-stress-evidence
+          path: test-evidence/
+          if-no-files-found: warn
+          retention-days: 7
