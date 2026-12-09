@@ -1,0 +1,32 @@
+name: CHAT peer information browser screenshots
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/components/ChatWindow.tsx'
+      - 'src/components/PeerInfo*'
+      - 'src/app/globals.css'
+      - 'scripts/chat_ui_screenshot.mjs'
+      - '.github/workflows/chat-ui-screenshot.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  screenshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Render actual ChatWindow and verify interactions
+        run: node scripts/chat_ui_screenshot.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chat-ui-screenshots
+          path: test-artifacts/chat-ui/
+          if-no-files-found: warn
