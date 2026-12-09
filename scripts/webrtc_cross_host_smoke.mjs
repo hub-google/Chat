@@ -63,7 +63,8 @@ async function launch(){
     const msg=JSON.parse(event.data),callback=pending.get(msg.id);
     if(callback){pending.delete(msg.id);msg.error?callback.reject(Error(JSON.stringify(msg.error))):callback.resolve(msg.result)}
   });
-  return async expr=>{
+  const command=(method,params={})=>new Promise((resolve,reject)=>{const id=++counter;pending.set(id,{resolve,reject});socket.send(JSON.stringify({id,method,params}));});
+  const evaluate=async expr=>{
     const result=await Promise.race([
       new Promise((resolve,reject)=>{
         const id=++counter;pending.set(id,{resolve,reject});
@@ -74,6 +75,13 @@ async function launch(){
     if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text);
     return result.result?.value;
   };
+  const origin='http://127.0.0.1:'+server.address().port;
+  await command('Page.enable');
+  await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await command('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
+  await command('Page.navigate',{url:origin});
+  await until(()=>evaluate('location.origin==='+JSON.stringify(origin)+' && document.readyState==="complete" && isSecureContext && typeof RTCPeerConnection==="function"'),20000,'Secure browser document',150);
+  return evaluate;
 }
 const setup=[
 "(async () => {",
