@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Image as ImageIcon, Phone, Video, PhoneOff } from 'lucide-react';
 import type { PeerMedia, MediaItem } from '../lib/peerMedia';
+import './peerMedia.css';
 function Attachment({item}: {item:MediaItem}) {
   const [show,setShow]=useState(item.own);
   const ref=useRef<HTMLVideoElement | HTMLImageElement | null>(null);
@@ -31,8 +32,8 @@ export function PeerMediaControls({session,disabled}: {session:PeerMedia;disable
   const s=useSyncExternalStore(session.subscribe,session.snapshot,session.snapshot);
   const file=useRef<HTMLInputElement>(null);
   const off=disabled||!s.ready;
-  return <section aria-label="圖片影片及通話" style={{padding:'8px 12px',background:'#fff',color:'#172033',borderBottom:'1px solid #e2e8f0'}}>
-    <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>
+  return <section className="peer-media-controls" aria-label="圖片影片及通話">
+    <div className="peer-media-actions">
       <input ref={file} type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" hidden onChange={e=>{const f=e.currentTarget.files?.[0];e.currentTarget.value='';if(f&&!off)void session.sendFile(f);}}/>
       <button disabled={off||s.busy} onClick={()=>file.current?.click()}><ImageIcon size={15}/> {s.busy?'傳送中…':'圖片／影片'}</button>
       <button disabled={off||s.phase!=='idle'} onClick={()=>session.invite('voice')}><Phone size={15}/> 語音</button>
@@ -45,7 +46,7 @@ export function PeerMediaControls({session,disabled}: {session:PeerMedia;disable
       {s.local&&<><button onClick={()=>session.toggleMute()}>{s.muted?'解除靜音':'靜音'}</button>{s.kind==='video'&&<><button onClick={()=>void session.toggleCamera()}>{s.cameraOff?'開啟相機':'關閉相機'}</button><button disabled={s.cameraOff} onClick={()=>void session.switchCamera()}>切換鏡頭</button></>}</>}
     </div>
     {s.phase!=='idle'&&(s.local||s.remote)&&<div style={{display:'flex',gap:8,marginTop:8}}>{s.local&&s.kind==='video'&&!s.cameraOff&&<StreamView stream={s.local} muted label="自己"/>}{s.remote&&<StreamView stream={s.remote} muted={false} label="對方"/>}</div>}
-    <small style={{display:'block',marginTop:4,color:'#64748b'}}>{off?'P2P 未連線，媒體功能不可用。':'僅 JPG、PNG、WebP、MP4、WebM；影片 20 MB。不用 TURN；直連可能向對方透露 IP，請勿視為 IP 匿名。圖片送達後會背景備份至 ImgBB（60 天），管理員可審閱；持有圖片網址者亦可能查看。影片不備份。'}</small>
+    <details className="peer-media-disclosure"><summary>{off?'P2P 未連線，影音暫不可用':'圖片備份 60 天 · 直連 IP 隱私提醒'}</summary><p>僅 JPG、PNG、WebP、MP4、WebM；影片 20 MB。不用 TURN；直連可能向對方透露 IP。圖片送達後背景備份至 ImgBB（60 天），管理員可審閱；持有圖片網址者亦可能查看。影片不備份。</p></details>
     {s.notice&&<div role="status" style={{color:'#9a3412',fontSize:13}}>{s.notice}</div>}
   </section>;
 }

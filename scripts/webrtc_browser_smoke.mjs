@@ -231,7 +231,8 @@ try {
   uiServer=await createViteServer({configFile:false,server:{host:'127.0.0.1',port:0,strictPort:true,hmr:false},plugins:[react(),{name:'isolated-media-test-boundaries',enforce:'pre',resolveId(source,importer){if(source==='./messageOutbox'&&importer?.endsWith('/src/lib/imageBackup.ts'))return '\0ci-outbox';if(source==='./env'&&importer?.endsWith('/src/lib/imageUpload.ts'))return '\0ci-env';},load(id){if(id==='\0ci-outbox')return 'export async function stageMessage(message){globalThis.ciOutbox.push(message);}';if(id==='\0ci-env')return "export const env={IMGBB_API_KEY:'fake-ci-key',IMGBB_UPLOAD_URL:'https://api.imgbb.com/1/upload'};";}}]});
   await uiServer.listen();
   const uiPort=uiServer.httpServer.address().port;
-  await command('Emulation.setDeviceMetricsOverride',{width:1440,height:1200,deviceScaleFactor:1,mobile:false});
+  await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true,screenWidth:390,screenHeight:844});
+  await command('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
   await command('Page.navigate',{url:'http://127.0.0.1:'+uiPort+'/scripts/media-ui-fixture.html'});
   const evaluate=async expression=>{const r=await command('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result?.value;};
   const until=async (fn,label,ms=30000)=>{const end=Date.now()+ms;while(Date.now()<end){try{if(await fn())return;}catch{}await sleep(150);}throw Error(label+' timeout');};
@@ -241,12 +242,30 @@ try {
     const result=await Promise.race([evaluate('window.ciMedia.'+method+'()'),timeout(45000,method)]);
     if(result?.passed!==true)throw Error(method+' returned no successful result');
     await sleep(350);
-    const shot=await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
-    fs.writeFileSync('test-evidence/'+name+'.png',Buffer.from(shot.data,'base64'));
+    if(!await evaluate('document.documentElement.scrollWidth<=innerWidth+1'))throw Error('mobile horizontal overflow: '+name);
+    for(const side of ['a','b']){
+      await evaluate("document.getElementById('"+side+"').scrollIntoView({block:'start',behavior:'instant'});true");
+      await sleep(150);
+      const shot=await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+      fs.writeFileSync('test-evidence/mobile-'+name+'-'+side+'.png',Buffer.from(shot.data,'base64'));
+    }
+    if(method==='videoConnected'){
+      await command('Emulation.setDeviceMetricsOverride',{width:1440,height:1200,deviceScaleFactor:1,mobile:false});
+      await evaluate('scrollTo(0,0);true');await sleep(200);
+      const shot=await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+      fs.writeFileSync('test-evidence/desktop-video-connected.png',Buffer.from(shot.data,'base64'));
+      await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true,screenWidth:390,screenHeight:844});
+    }
     results.push({name,...result});
     fs.writeFileSync('test-evidence/ui-results.json',JSON.stringify(results,null,2));
     console.log('MEDIA_UI_PASS '+name+' '+JSON.stringify(result));
   }
+  for(const width of [320,375,430]){
+    await command('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:true});
+    await sleep(100);
+    if(!await evaluate('document.documentElement.scrollWidth<=innerWidth+1'))throw Error('mobile overflow at '+width);
+  }
+  console.log('MOBILE_WIDTHS_PASS 320,375,390,430');
 } catch (error) {
   console.error('FAIL: Chrome/WebRTC browser smoke:', error);
   if (chromeStderr) console.error('Chrome stderr tail:', chromeStderr);

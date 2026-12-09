@@ -167,3 +167,6 @@ P2P 圖片送達後，由傳送端將壓縮 JPEG（不含原始 EXIF）放入獨
 
 ## 媒體 UI 驗收截圖
 Verify workflow 會在真實 Chromium 執行實際 PeerMediaPanel + PeerMedia 的本機雙端測試，使用模擬影音裝置、合成 JPEG/WebM、模擬 ImgBB HTTP 503/200 與 SB outbox；將九張 PNG 實際瀏覽器截圖及 JSON 結果上傳至 Actions artifact `chat-media-browser-evidence`（7 天）。不使用正式帳號或真人聊天資料，不是完整正式網站或跨電信商驗收。
+
+
+手機優先驗收：預設 390×844 直向觸控 viewport，A/B 各自截圖；另驗證 320、375、430 寬度及桌面視訊畫面。影音按鈕最小高度 44px，常駐隱私提示可展開；實體 iOS/Android 硬體仍須另驗。
