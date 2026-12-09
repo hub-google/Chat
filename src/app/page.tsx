@@ -29,7 +29,7 @@ export default function Home() {
     return (
       <main style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24 }}>
         <div role={authState === 'error' ? 'alert' : 'status'} style={{ maxWidth: 520, textAlign: 'center' }}>
-          <h1>Tunnel</h1>
+          <h1>聊天怪獸</h1>
           <p>{authState === 'loading' ? '正在建立安全匿名連線…' : authError}</p>
           {authState === 'error' && (
             <button onClick={() => window.location.reload()} style={{ padding: '10px 18px', cursor: 'pointer' }}>

@@ -302,7 +302,7 @@ export function AdminPanel({ view = 'sessions' }: { view?: AdminView }) {
     <div className={styles.shell}>
       {dialog}
       <aside className={styles.sidebar}>
-        <div className={styles.brand}><span className={styles.logo}><ShieldCheck size={21} /></span><div><strong>Chat 管理中心</strong><small>營運控制台</small></div></div>
+        <div className={styles.brand}><span className={styles.logo}><ShieldCheck size={21} /></span><div><strong>聊天怪獸管理中心</strong><small>營運控制台</small></div></div>
         <nav className={styles.nav} aria-label="管理中心導覽">
           <Link className={view === 'sessions' ? styles.activeNav : ''} href="/admin"><Activity size={19} />連線監控</Link>
           <Link className={view === 'reports' ? styles.activeNav : ''} href="/admin/reports"><Flag size={19} />檢舉審核</Link>
