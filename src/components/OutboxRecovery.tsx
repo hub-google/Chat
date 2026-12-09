@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { getUserId } from '../lib/user';
 import { getAllFromIDB } from '../lib/idb';
 import { OUTBOX_QUEUED, retryOutbox } from '../lib/messageOutbox';
+import { IMAGE_BACKUP_QUEUED, retryImageBackups } from '../lib/imageBackup';
 
 /** Active on every page: recovery must not stop when a chat closes. */
 export function OutboxRecovery() {
@@ -28,6 +29,8 @@ export function OutboxRecovery() {
       let retryDelay = 60000;
       try {
         currentUser ??= await getUserId();
+        const imagePending = await retryImageBackups(currentUser);
+        if (imagePending) retryDelay = 30000;
         const pending = await getAllFromIDB();
         const ownPending = pending.some((msg) => msg.sender_id === currentUser);
         if (ownPending) {
@@ -46,6 +49,7 @@ export function OutboxRecovery() {
     const onVisibility = () => { if (document.visibilityState === 'visible') wake(); };
     window.addEventListener('online', wake);
     window.addEventListener(OUTBOX_QUEUED, wake);
+    window.addEventListener(IMAGE_BACKUP_QUEUED, wake);
     document.addEventListener('visibilitychange', onVisibility);
     wake();
     return () => {
@@ -53,6 +57,7 @@ export function OutboxRecovery() {
       if (timer) clearTimeout(timer);
       window.removeEventListener('online', wake);
       window.removeEventListener(OUTBOX_QUEUED, wake);
+      window.removeEventListener(IMAGE_BACKUP_QUEUED, wake);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);

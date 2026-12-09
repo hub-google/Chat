@@ -26,6 +26,7 @@ describe('ImgBB upload contract', () => {
     expect(url).toBe('https://i.ibb.co/image.jpg');
     const [endpoint, init] = vi.mocked(fetch).mock.calls[0];
     expect(String(endpoint)).toContain('key=test-public-key');
+    expect(new URL(String(endpoint)).searchParams.get('expiration')).toBe('5184000');
     expect((init?.body as FormData).get('image')).toBeInstanceOf(File);
     expect(((init?.body as FormData).get('image') as File).name).toBe('original.jpg');
   });

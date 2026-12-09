@@ -1,4 +1,5 @@
-/** P2P-only attachments and calls. No Supabase or image-host dependency. */
+/** P2P attachments and calls; delivered JPEGs also enter a separate archive queue. */
+import { queueImageBackup } from './imageBackup';
 export const CHUNK = 16 * 1024;
 export const IMAGE_MAX = 5 * 1024 * 1024;
 export const VIDEO_MAX = 20 * 1024 * 1024;
@@ -152,6 +153,11 @@ export class PeerMedia {
       try {
         if (!await Promise.race([ack,new Promise<boolean>(resolve => { timer=setTimeout(()=>resolve(false),30_000); })])) throw new Error('對方未確認接收，請重試');
       } finally { clearTimeout(timer); }
+      if (mime === 'image/jpeg') {
+        const [match_id, sender_id] = this.scope.split(':');
+        try { await queueImageBackup({id,blob,match_id,sender_id}); }
+        catch { this.patch({notice:'圖片已送達，但備份暫存失敗'}); }
+      }
       await this.remember({id,blob,mime,own:true,timestamp:Date.now()});
     } catch(e) {
       if (id) this.send({type:'file-cancel',id});

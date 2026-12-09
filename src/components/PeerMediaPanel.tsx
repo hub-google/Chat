@@ -19,7 +19,7 @@ function Attachment({item}: {item:MediaItem}) {
         // eslint-disable-next-line @next/next/no-img-element
         <img ref={el=>{ref.current=el;}} alt="聊天室圖片" style={{maxWidth:'100%',maxHeight:300,objectFit:'contain'}}/>}
         {!item.own && <button type="button" onClick={()=>setShow(false)}>隱藏</button>}</>}
-    <div style={{fontSize:11,color:'#475569'}}>{item.own?'已送達':'收到'} · 僅本機保存</div>
+    <div style={{fontSize:11,color:'#475569'}}>{item.own?'已送達':'收到'} · {video?'僅本機保存':'圖片另有 60 天雲端備份機制'}</div>
   </div>;
 }
 function StreamView({stream,muted,label}: {stream:MediaStream;muted:boolean;label:string}){
@@ -42,11 +42,11 @@ export function PeerMediaControls({session,disabled}: {session:PeerMedia;disable
       {s.local&&<><button onClick={()=>session.toggleMute()}>{s.muted?'解除靜音':'靜音'}</button>{s.kind==='video'&&<><button onClick={()=>session.toggleCamera()}>{s.cameraOff?'開啟相機':'關閉相機'}</button><button onClick={()=>void session.switchCamera()}>切換鏡頭</button></>}</>}
     </div>
     {s.phase!=='idle'&&(s.local||s.remote)&&<div style={{display:'flex',gap:8,marginTop:8}}>{s.local&&s.kind==='video'&&<StreamView stream={s.local} muted label="自己"/>}{s.remote&&<StreamView stream={s.remote} muted={false} label="對方"/>}</div>}
-    <small style={{display:'block',marginTop:4,color:'#64748b'}}>{off?'P2P 未連線，媒體功能不可用。':'僅 JPG、PNG、WebP、MP4、WebM；影片 20 MB。直連可能向對方透露 IP。'}</small>
+    <small style={{display:'block',marginTop:4,color:'#64748b'}}>{off?'P2P 未連線，媒體功能不可用。':'僅 JPG、PNG、WebP、MP4、WebM；影片 20 MB。直連可能向對方透露 IP。圖片送達後會背景備份至 ImgBB（60 天），管理員可審閱；持有圖片網址者亦可能查看。影片不備份。'}</small>
     {s.notice&&<div role="status" style={{color:'#9a3412',fontSize:13}}>{s.notice}</div>}
   </section>;
 }
-export function PeerMediaHistory({session}: {session:PeerMedia}) {
+export function PeerMediaHistory({session,archivedIds=[]}: {session:PeerMedia;archivedIds?:string[]}) {
   const s=useSyncExternalStore(session.subscribe,session.snapshot,session.snapshot);
-  return <>{s.items.map(item=><Attachment key={item.id} item={item}/>)}</>;
+  return <>{s.items.filter(item=>!archivedIds.includes(item.id)).map(item=><Attachment key={item.id} item={item}/>)}</>;
 }

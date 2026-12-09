@@ -147,3 +147,8 @@ Supabase 設定：開啟 Anonymous Sign-Ins，將 `NEXT_PUBLIC_SUPABASE_URL` 與
 圖片（JPEG/PNG/WebP）及影片（MP4/WebM）透過獨立、有序 WebRTC DataChannel 傳輸，不使用 ImgBB 或 Supabase Storage。圖片壓縮至最長邊 1920px；原始圖片上限 15 MB、傳送上限 5 MiB，影片 20 MiB；每方向每次連線上限 60 MiB。16 KiB 分片、背壓、格式標頭、接收確認與逾時。收到的圖片及影片預設隱藏，不自動播放。本機 IndexedDB 與文字 outbox 分離，保存 24 小時（下次讀取時清理）。媒體不進入資料庫、文字備份或管理員歷史；目前檢舉只有既有文字上下文，不包含媒體本體。
 
 語音／視訊在雙方同意後建立獨立 WebRTC 媒體連線，透過既有 P2P 通道交換協商 SDP，不新增 SB 信號寫入、輪詢或 Edge Function。支援拒接、掛斷、靜音、關閉與切換相機。配對關閉、封鎖及接管沿用既有控制流並關閉媒體；不錄音錄影。直連可能暴露對方 IP，現階段尚無 TURN，因此無法直接連線的裝置只能使用文字備援，不能傳送媒體或通話。正式匿名隱私需要獨立 TURN 的短效憑證服務及 relay-only 模式；未配置前不得宣稱跨網路可靠性或 IP 隱私。尚待真實雙裝置驗收，不合併 release。
+
+
+## 圖片背景備份（2026-12-09，取代上方純本機圖片說明）
+
+P2P 圖片送達後，由傳送端將壓縮 JPEG（不含原始 EXIF）放入獨立 IndexedDB 備份佇列，使用 UUID 檔名透過 ImgBB POST 上傳，expiration=5184000（自上傳起 60 天）。全站 OutboxRecovery 在開啟網站且在線時重試，最長 23 小時；已取得網址後不再上傳本體，沿用既有 messages outbox 寫入圖片網址，管理員可查看原聊天紀錄。影片仍只走 P2P，不備份；不新增 SB Storage/Realtime/Edge Function。ImgBB 無私有 ACL，不得宣稱圖片有權限驗證；任何取得直接網址者可能查看。瀏覽器關閉期間不執行，刪除本機資料或長時間離線可能遺失備份；ImgBB 回應遺失可能造成重複上傳，所有請求均帶 60 天期限。到期只刪除 ImgBB 圖片，不代表 SB 網址及本機副本同步刪除。正式啟用前須驗證實際 ImgBB 金鑰、匿名使用者授權及後台顯示。

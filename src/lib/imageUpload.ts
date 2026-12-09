@@ -1,5 +1,7 @@
 import { env } from './env';
 
+export const IMAGE_EXPIRATION_SECONDS = 60 * 24 * 60 * 60;
+
 type ImgBBResponse = {
   success?: boolean;
   error?: { message?: string };
@@ -12,11 +14,12 @@ export async function uploadImageBlob(blob: Blob, fileName: string): Promise<str
   const address = new URL(env.IMGBB_UPLOAD_URL || 'https://api.imgbb.com/1/upload');
   if (address.protocol !== 'https:') throw new Error('圖片上傳網址必須使用 HTTPS');
   address.searchParams.set('key', env.IMGBB_API_KEY);
+  address.searchParams.set('expiration', String(IMAGE_EXPIRATION_SECONDS));
 
   const form = new FormData();
   // Canvas always emits JPEG even if the original was HEIC, PNG, or WEBP.
   form.append('image', blob, fileName.replace(/\.[^.]+$/, '') + '.jpg');
-  const response = await fetch(address.href, { method: 'POST', body: form });
+  const response = await fetch(address.href, { method: 'POST', body: form, signal: AbortSignal.timeout(20000) });
   let payload: ImgBBResponse;
   try {
     payload = JSON.parse(await response.text()) as ImgBBResponse;

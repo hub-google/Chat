@@ -30,6 +30,7 @@ export function ChatWindow() {
   const { matchId, status, reset, openingMessage } = useMatchStore();
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
+  const [revealedImages, setRevealedImages] = useState<Set<string>>(new Set());
   const [mediaSession, setMediaSession] = useState<PeerMedia | null>(null);
   const [peerTyping, setPeerTyping] = useState(false);
   const [showTopicCards, setShowTopicCards] = useState(false);
@@ -72,6 +73,7 @@ export function ChatWindow() {
     if (matchId) {
       startTransition(() => {
       setMessages([]);
+      setRevealedImages(new Set());
       setMediaSession(null);
       setPeerLeft(false);
       setConnectionState('connecting');
@@ -588,7 +590,7 @@ export function ChatWindow() {
               boxShadow: '0 2px 4px rgba(0,0,0,0.05)'
             }}>
               {m.text && <div>{m.text}</div>}
-              {m.imageUrl && (
+              {m.imageUrl && (m.sender === 'me' || revealedImages.has(m.id) ? (
                 <Image
                   src={m.imageUrl}
                   alt="使用者上傳圖片"
@@ -597,7 +599,7 @@ export function ChatWindow() {
                   unoptimized
                   style={{ width: '100%', height: 'auto', borderRadius: '8px', marginTop: m.text ? '8px' : 0 }}
                 />
-              )}
+              ) : <button type="button" onClick={()=>setRevealedImages(prev=>new Set([...prev,m.id]))}>顯示圖片</button>)}
             </div>
             {m.sender === 'me' && (
               <div style={{ fontSize: '10px', color: 'var(--text-secondary)', textAlign: 'right', marginTop: '4px' }}>
@@ -613,7 +615,7 @@ export function ChatWindow() {
             )}
           </div>
         ))}
-        {mediaSession && <PeerMediaHistory session={mediaSession} />}
+        {mediaSession && <PeerMediaHistory session={mediaSession} archivedIds={messages.filter(m=>m.imageUrl).map(m=>m.id)} />}
         {peerTyping && (
           <div style={{ alignSelf: 'flex-start', color: '#888', fontSize: 12, padding: '4px 12px' }}>對方正在輸入中...</div>
         )}
