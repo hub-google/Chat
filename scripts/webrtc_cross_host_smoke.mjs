@@ -1,4 +1,5 @@
-import { createClient } from '@supabase/supabase-js';
+import {login} from './live_test_accounts.mjs';
+import ts from 'typescript';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -9,7 +10,10 @@ const endpoint=process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key=process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const runId=process.env.GITHUB_RUN_ID;
 if(!endpoint||!key||!runId)throw Error('Missing Supabase public settings or GitHub run ID');
-const supabase=createClient(endpoint,key,{auth:{persistSession:false,autoRefreshToken:true}});
+const role=process.env.FIXTURE_ROLE, nonce=process.env.FIXTURE_NONCE;
+const fixtureRoom=process.env.FIXTURE_ROOM;
+if(!['a','b'].includes(role)||!nonce||!fixtureRoom)throw Error('Missing isolated cross-host fixture');
+const {sb:supabase,user}=await login(role,nonce);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn,limit,label,interval=700){
   const end=Date.now()+limit;let last;
@@ -28,9 +32,10 @@ if(!browser)throw Error('No Chrome found on '+process.platform);
 const folder=mkdtempSync(join(tmpdir(),'tunnel-remote-p2p-'));
 let server,chrome,socket,stderr='',me,roomId,evaluateBrowser;
 async function launch(){
-  server=createServer((_q,r)=>{r.writeHead(200,{'content-type':'text/html'});r.end('<!doctype html><title>Cross-host WebRTC smoke</title>')});
+  const source=ts.transpileModule(readFileSync(new URL('../src/lib/peerMedia.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText.replace(/from ['"]\.\/imageBackup['"]/g,"from '/backup-stub.js'");
+  server=createServer((q,r)=>{if(q.url==='/peer-media.js'||q.url==='/backup-stub.js'){r.writeHead(200,{'content-type':'text/javascript'});r.end(q.url==='/peer-media.js'?source:'export async function queueImageBackup() {}');return;}r.writeHead(200,{'content-type':'text/html'});r.end('<!doctype html><title>Cross-host WebRTC smoke</title>')});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  const flags=['--headless=new','--no-first-run','--disable-background-networking','--disable-component-update','--no-default-browser-check','--remote-debugging-port=0','--user-data-dir='+folder];
+  const flags=['--headless=new','--no-first-run','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--disable-background-networking','--disable-component-update','--no-default-browser-check','--remote-debugging-port=0','--user-data-dir='+folder];
   if(process.platform==='linux')flags.push('--no-sandbox','--disable-dev-shm-usage','--disable-gpu');
   flags.push('http://127.0.0.1:'+server.address().port);
   chrome=spawn(browser,flags,{stdio:['ignore','ignore','pipe']});
@@ -61,22 +66,24 @@ async function launch(){
         const id=++counter;pending.set(id,{resolve,reject});
         socket.send(JSON.stringify({id,method:'Runtime.evaluate',params:{expression:expr,awaitPromise:true,returnByValue:true}}));
       }),
-      new Promise((_,reject)=>setTimeout(()=>reject(Error('Browser script timeout')),26000))
+      new Promise((_,reject)=>setTimeout(()=>reject(Error('Browser script timeout')),120000).unref())
     ]);
     if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text);
     return result.result?.value;
   };
 }
 const setup=[
-"(() => {",
+"(async () => {",
+"  const {PeerMedia}=await import('/peer-media.js');",
 "  const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});",
 "  window.smoke={pc,channel:null,received:[]};",
 "  function install(ch){",
+"    if(ch.label==='media-v1'){smoke.media=new PeerMedia(ch,'cross-host:synthetic');return;}",
 "    smoke.channel=ch;",
 "    ch.onmessage=e=>{smoke.received.push(e.data);if(e.data.startsWith('ping:'))ch.send('pong:'+e.data.slice(5));};",
 "  }",
 "  pc.ondatachannel=e=>install(e.channel);",
-"  smoke.makeOfferer=()=>install(pc.createDataChannel('chat',{ordered:true}));",
+"  smoke.makeOfferer=()=>{install(pc.createDataChannel('chat',{ordered:true}));install(pc.createDataChannel('media-v1',{ordered:true}));};",
 "  smoke.local=async kind=>{",
 "    await pc.setLocalDescription(kind==='offer'?await pc.createOffer():await pc.createAnswer());",
 "    if(pc.iceGatheringState!=='complete')await Promise.race([",
@@ -96,16 +103,8 @@ const setup=[
 "})()"
 ].join('\n');
 try {
-  const auth=ok(await supabase.auth.signInAnonymously({options:{data:{tunnel_crossnetwork_test:runId,runner:process.env.RUNNER_OS||process.platform}}}),'Anonymous test auth');
-  me=auth.user.id;
-  console.log('TEST_AUTH_ID='+me+' TEST_RUN='+runId+' OS='+process.platform);
-  ok(await supabase.from('profiles').insert({id:me}),'Create test profile');
-  const args={p_user_id:me,p_intent:'chill',p_lat:-74.123451,p_lng:31.234567,p_max_distance_km:1,p_distance_mode:'nearest'};
-  const result=await until(async()=>{
-    const data=ok(await supabase.rpc('fn_match_user',args),'Pair two remote runners');
-    return data?.[0]?.match_id||null;
-  },125000,'Matching peer',3500);
-  roomId=result;
+  me=user.id;roomId=fixtureRoom;
+  console.log('CROSS_HOST_PRIVATE_FIXTURE '+process.platform+' '+role);
   const match=ok(await supabase.from('matches').select('participants').eq('id',roomId).single(),'Read pair');
   const initiator=match.participants[0]===me;
   console.log('MATCH_ID='+roomId+' ROLE='+(initiator?'offer':'answer'));
@@ -158,8 +157,50 @@ try {
   const expected=(initiator?'pong:':'ping:')+marker;
   await until(()=>evaluate('smoke.received.includes('+json(expected)+')'),18000,'Cross-host P2P message',350);
   const stats=await evaluate('smoke.stats()');
-  console.log('CROSS_HOST_PASS '+JSON.stringify({runner:process.env.RUNNER_OS||process.platform,
+  console.log('CROSS_HOST_TEXT_PASS '+JSON.stringify({runner:process.env.RUNNER_OS||process.platform,
     initiator,elapsedMs:initiator?Date.now()-begin:null,stats}));
+  const mediaTest=String.raw`(async(initiator)=>{
+    const wait=async(fn,label,ms=35000)=>{const end=Date.now()+ms;while(Date.now()<end){if(fn())return;await new Promise(r=>setTimeout(r,100));}throw Error(label+' timeout');};
+    await wait(()=>smoke.media?.snapshot().ready,'media channel');
+    const m=smoke.media;
+    if(initiator){
+      const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;
+      const ctx=canvas.getContext('2d');ctx.fillStyle='#347';ctx.fillRect(0,0,320,180);ctx.fillStyle='#fff';ctx.fillText('CROSS HOST CI',20,60);
+      const jpeg=await new Promise(r=>canvas.toBlob(r,'image/jpeg'));
+      await m.sendFile(new File([jpeg],'test.jpg',{type:'image/jpeg'}));
+      await wait(()=>m.snapshot().items.length===1,'image acknowledged');
+      const stream=canvas.captureStream(12),chunks=[];
+      try{
+        const recorder=new MediaRecorder(stream,{mimeType:'video/webm'});recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+        const stop=new Promise(r=>recorder.onstop=r);recorder.start(200);
+        for(let i=0;i<10;i++){ctx.fillStyle=i%2?'#347':'#678';ctx.fillRect(0,0,320,180);await new Promise(r=>setTimeout(r,100));}
+        recorder.stop();await stop;
+        await m.sendFile(new File(chunks,'test.webm',{type:'video/webm'}));
+      }finally{stream.getTracks().forEach(t=>t.stop());}
+      await wait(()=>m.snapshot().items.length===2,'video acknowledged');
+      m.invite('video');
+    }else{
+      await wait(()=>m.snapshot().items.length===2,'image and video delivered',65000);
+      const file=m.snapshot().items[1];
+      if(file.mime!=='video/webm')throw Error('bad video MIME');
+      const v=document.createElement('video');v.muted=true;v.playsInline=true;v.src=URL.createObjectURL(file.blob);document.body.append(v);
+      try{await v.play();await wait(()=>v.videoWidth>0&&v.currentTime>0.1,'video file decoded');}finally{v.pause();URL.revokeObjectURL(v.src);v.remove();}
+      await wait(()=>m.snapshot().phase==='incoming','call invitation');
+      await m.accept();
+    }
+    await wait(()=>m.snapshot().phase==='active'&&m.snapshot().remote?.getAudioTracks().length&&m.snapshot().remote?.getVideoTracks().length,'cross-host call',55000);
+    const v=document.createElement('video');v.muted=true;v.autoplay=true;v.playsInline=true;v.srcObject=m.snapshot().remote;document.body.append(v);
+    await v.play();await wait(()=>v.videoWidth>0&&v.readyState>=2,'remote camera decoded',35000);
+    // Both sides prove decoded frames before either side hangs up.
+    smoke.channel.send('media-pass:'+String(initiator));
+    await wait(()=>smoke.received.includes('media-pass:'+String(!initiator)),'peer media success');
+    const result={image:true,video:true,voice:true,videoCall:true,remoteSize:[v.videoWidth,v.videoHeight],synthetic:true};
+    if(initiator){await new Promise(r=>setTimeout(r,1000));m.finish();}
+    await wait(()=>m.snapshot().phase==='idle','call hangup');
+    v.remove();return result;
+  })(`+JSON.stringify(initiator)+')';
+  const media=await evaluate(mediaTest);
+  console.log('CROSS_HOST_MEDIA_PASS '+JSON.stringify(media));
 }catch(error){
   console.error('CROSS_HOST_FAIL: '+(error.stack||error));
   if(evaluateBrowser){
@@ -182,7 +223,7 @@ try {
 }finally{
   if(me){
     try{if(roomId)await supabase.from('tunnel_webrtc_signals').delete().eq('match_id',roomId).eq('sender_id',me)}catch{}
-    try{await supabase.rpc('tunnel_cancel_matching')}catch{}
+    // The cleanup job deletes only the private fixture room and test accounts.
   }
   try{socket?.close()}catch{}
   try{chrome?.kill('SIGTERM')}catch{}

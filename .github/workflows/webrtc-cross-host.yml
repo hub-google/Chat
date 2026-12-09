@@ -11,14 +11,19 @@ permissions:
 concurrency:
   group: tunnel-crosshost-${{ github.ref }}
   cancel-in-progress: false
+env:
+  NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+  SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
 jobs:
-  cross-host:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 9
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    outputs:
+      nonce: ${{ steps.create.outputs.nonce }}
+      room: ${{ steps.create.outputs.room }}
+      a: ${{ steps.create.outputs.a }}
+      b: ${{ steps.create.outputs.b }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,8 +31,48 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - name: Cross-host STUN-only P2P connection and messaging
-        env:
-          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      - id: create
+        run: node scripts/cross_host_fixture.mjs setup
+  cross-host:
+    needs: fixture
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            role: a
+          - os: macos-latest
+            role: b
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 9
+    env:
+      FIXTURE_ROLE: ${{ matrix.role }}
+      FIXTURE_ROOM: ${{ needs.fixture.outputs.room }}
+      FIXTURE_NONCE: ${{ needs.fixture.outputs.nonce }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Cross-host STUN-only text, image, video and call
         run: node scripts/webrtc_cross_host_smoke.mjs
+  cleanup:
+    if: always() && needs.fixture.result == 'success'
+    needs: [fixture, cross-host]
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      FIXTURE_ROOM: ${{ needs.fixture.outputs.room }}
+      FIXTURE_NONCE: ${{ needs.fixture.outputs.nonce }}
+      FIXTURE_A: ${{ needs.fixture.outputs.a }}
+      FIXTURE_B: ${{ needs.fixture.outputs.b }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: node scripts/cross_host_fixture.mjs cleanup
