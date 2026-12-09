@@ -54,7 +54,7 @@ const stubs={
 };
 let server,chrome,socket;
 try {
- server=await createServer({configFile:false,root:process.cwd(),plugins:[{name:'chat-ui-stubs',enforce:'pre',resolveId(source){
+ server=await createServer({configFile:false,root:process.cwd(),define:{'process.env':'{}'},optimizeDeps:{include:['react','react-dom/client','react/jsx-runtime','lucide-react','zustand','zustand/middleware']},plugins:[{name:'chat-ui-stubs',enforce:'pre',resolveId(source){
   const key=source==='next/image'?'image':/^(?:\.\.\/lib\/|\.\/)(supabase|user|webrtc)$/.exec(source)?.[1];
   if(key)return '\0chat-ui:'+key;
  },load(id){if(id.startsWith('\0chat-ui:'))return stubs[id.slice('\0chat-ui:'.length)]}},react()],server:{host:'127.0.0.1',port:0}});
@@ -71,16 +71,18 @@ try {
  await new Promise((resolve,reject)=>{socket.addEventListener('open',resolve,{once:true});socket.addEventListener('error',reject,{once:true})});
  let seq=0;
  const pending=new Map();
- socket.addEventListener('message',event=>{const m=JSON.parse(event.data);const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Error(JSON.stringify(m.error))):p.resolve(m.result)}});
+ socket.addEventListener('message',event=>{const m=JSON.parse(event.data);if(m.method==='Runtime.exceptionThrown')console.error('Browser exception:',m.params?.exceptionDetails?.exception?.description||m.params?.exceptionDetails?.text);if(m.method==='Log.entryAdded'&&m.params?.entry?.level==='error')console.error('Browser log:',m.params.entry.text);const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Error(JSON.stringify(m.error))):p.resolve(m.result)}});
  const cmd=(method,params={})=>new Promise((resolve,reject)=>{const id=++seq;pending.set(id,{resolve,reject});socket.send(JSON.stringify({id,method,params}))});
+ await cmd('Runtime.enable');await cmd('Log.enable');await cmd('Page.enable');
  const evaluate=async expression=>{const r=await cmd('Runtime.evaluate',{expression,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result?.value};
- const waitFor=async(expression,ms=15000)=>{const end=Date.now()+ms;while(Date.now()<end){if(await evaluate(expression))return;await sleep(100)}throw Error('Timed out: '+expression)};
+ const waitFor=async(expression,ms=15000)=>{const end=Date.now()+ms;while(Date.now()<end){if(await evaluate(expression).catch(()=>false))return;await sleep(100)}console.error('Browser state:',await evaluate('document.body?.innerText?.slice(0,1000)').catch(()=>''));throw Error('Timed out: '+expression)};
  const shot=async name=>{const data=await cmd('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});fs.writeFileSync(path.join(out,name+'.png'),Buffer.from(data.data,'base64'))};
  const expanded="document.querySelector('.peer-profile-toggle')?.getAttribute('aria-expanded')==='true'";
  const collapsed="document.querySelector('.peer-profile-toggle')?.getAttribute('aria-expanded')==='false'";
  const openPage=async(width,height)=>{
    await cmd('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<600});
-   await cmd('Page.navigate',{url});
+   await cmd('Page.navigate',{url:url+'?viewport='+width});
+   await waitFor("location.search==='?viewport="+width+"' && document.readyState==='complete'",25000);
    await waitFor(expanded,25000);
    await waitFor("document.querySelector('.peer-ip-trigger')?.textContent.includes('台灣・台北市')");
    assert(await evaluate("document.documentElement.scrollWidth <= innerWidth + 1"),'horizontal overflow');
@@ -107,6 +109,9 @@ try {
  await sleep(11000);
  assert(await evaluate(expanded),'manual reopen did not stay expanded');
  console.log('PASS: real ChatWindow: desktop/mobile, coarse area, 10s collapse, manual reopen, hint, overflow');
+} catch(error) {
+ console.error(error);
+ throw error;
 } finally {
  socket?.close();chrome?.kill();await server?.close();
  fs.rmSync(dir,{recursive:true,force:true});
