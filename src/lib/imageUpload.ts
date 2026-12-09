@@ -10,15 +10,29 @@ type ImgBBResponse = {
 
 /** Single validated path for uploading an image; no secret credentials. */
 export async function uploadImageBlob(blob: Blob, fileName: string): Promise<string> {
-  if (!env.IMGBB_API_KEY) throw new Error('圖片空間金鑰尚未在建置環境中設定');
+  if (!env.IMGBB_API_KEY.trim()) throw new Error('圖片空間金鑰尚未在建置環境中設定');
   const address = new URL(env.IMGBB_UPLOAD_URL || 'https://api.imgbb.com/1/upload');
   if (address.protocol !== 'https:') throw new Error('圖片上傳網址必須使用 HTTPS');
-  address.searchParams.set('key', env.IMGBB_API_KEY);
+  address.searchParams.set('key', env.IMGBB_API_KEY.trim());
   address.searchParams.set('expiration', String(IMAGE_EXPIRATION_SECONDS));
 
   const form = new FormData();
   // Canvas always emits JPEG even if the original was HEIC, PNG, or WEBP.
-  form.append('image', blob, fileName.replace(/\.[^.]+$/, '') + '.jpg');
+  // ImgBB also accepts raw base64 in a multipart field. Avoid binary multipart
+  // interpretation failures (HTTP 400 / code 415) from the upstream service.
+  const base64 = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return reject(new Error('圖片編碼失敗'));
+      const comma = reader.result.indexOf(',');
+      if (comma < 0) return reject(new Error('圖片編碼失敗'));
+      resolve(reader.result.slice(comma + 1));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('圖片編碼失敗'));
+    reader.readAsDataURL(blob);
+  });
+  form.append('image', base64);
+  form.append('name', fileName.replace(/\.[^.]+$/, '') + '.jpg');
   const response = await fetch(address.href, { method: 'POST', body: form, signal: AbortSignal.timeout(20000) });
   let payload: ImgBBResponse;
   try {

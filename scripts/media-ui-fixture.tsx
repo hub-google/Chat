@@ -13,9 +13,10 @@ let failOnce=true;
 window.fetch=async(input,init)=>{
   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url,location.href);
   if(url.hostname==='api.imgbb.com'){
-    const image=(init?.body as FormData)?.get('image');
-    if(!(image instanceof File))throw Error('Expected JPEG multipart body');
-    requests.push({expiration:url.searchParams.get('expiration'),name:image.name,size:image.size});
+    const form=init?.body as FormData;
+    const image=form.get('image'),name=form.get('name');
+    if(typeof image!=='string'||typeof name!=='string'||!image.startsWith('/9j/'))throw Error('Expected raw base64 JPEG multipart body');
+    requests.push({expiration:url.searchParams.get('expiration'),name,size:atob(image).length});
     if(failOnce){failOnce=false;return new Response(JSON.stringify({success:false,error:{message:'CI simulated failure'}}),{status:503});}
     return new Response(JSON.stringify({success:true,data:{url:'https://i.ibb.co/ci-only/test.jpg'}}),{status:200});
   }

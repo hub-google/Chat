@@ -27,8 +27,8 @@ describe('ImgBB upload contract', () => {
     const [endpoint, init] = vi.mocked(fetch).mock.calls[0];
     expect(String(endpoint)).toContain('key=test-public-key');
     expect(new URL(String(endpoint)).searchParams.get('expiration')).toBe('5184000');
-    expect((init?.body as FormData).get('image')).toBeInstanceOf(File);
-    expect(((init?.body as FormData).get('image') as File).name).toBe('original.jpg');
+    expect((init?.body as FormData).get('image')).toBe('ZmFrZS1pbWFnZQ==');
+    expect((init?.body as FormData).get('name')).toBe('original.jpg');
   });
 
   it('reports missing keys without attempting an upload', async () => {
