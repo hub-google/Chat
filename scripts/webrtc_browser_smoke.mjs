@@ -245,12 +245,11 @@ try {
 
   const liveUser=live?await login('a',liveFixture.nonce):null;
   const liveConfig=live?{room:liveFixture.room,a:liveFixture.ids.a,b:liveFixture.ids.b,session:{access_token:liveUser.session.access_token,refresh_token:liveUser.session.refresh_token}}:null;
-  uiServer=await createViteServer({configFile:false,define:{'process.env':'{}'},server:{host:'127.0.0.1',port:0,strictPort:true,hmr:false},plugins:[react(),{name:'isolated-media-test-boundaries',enforce:'pre',resolveId(source,importer){if(!live&&source==='./messageOutbox'&&importer?.endsWith('/src/lib/imageBackup.ts'))return '\0ci-outbox';if(source==='./env'&&(importer?.endsWith('/src/lib/imageUpload.ts')||importer?.endsWith('/src/lib/supabase.ts')))return '\0ci-env';},load(id){if(id==='\0ci-outbox')return 'export async function stageMessage(message){globalThis.ciOutbox.push(message);}';if(id==='\0ci-env')return 'export const env='+JSON.stringify({IMGBB_API_KEY:live?process.env.NEXT_PUBLIC_IMGBB_API_KEY:'fake-ci-key',IMGBB_UPLOAD_URL:'https://api.imgbb.com/1/upload',SUPABASE_URL:live?process.env.NEXT_PUBLIC_SUPABASE_URL:'https://configuration.invalid',SUPABASE_ANON_KEY:live?process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY:'mock'})+';export function getPublicEnvError(){return null;}';}}]});
+  uiServer=await createViteServer({configFile:false,define:{'process.env':'{}'},server:{host:'127.0.0.1',port:0,strictPort:true,hmr:false},plugins:[react(),{name:'isolated-media-test-boundaries',enforce:'pre',resolveId(source,importer){if(source==='./ci-live-config'&&importer?.endsWith('/scripts/media-ui-fixture.tsx'))return '\0ci-live-config';if(!live&&source==='./messageOutbox'&&importer?.endsWith('/src/lib/imageBackup.ts'))return '\0ci-outbox';if(source==='./env'&&(importer?.endsWith('/src/lib/imageUpload.ts')||importer?.endsWith('/src/lib/supabase.ts')))return '\0ci-env';},load(id){if(id==='\0ci-live-config')return 'export function getLiveConfig(){return '+JSON.stringify(liveConfig)+';}';if(id==='\0ci-outbox')return 'export async function stageMessage(message){globalThis.ciOutbox.push(message);}';if(id==='\0ci-env')return 'export const env='+JSON.stringify({IMGBB_API_KEY:live?process.env.NEXT_PUBLIC_IMGBB_API_KEY:'fake-ci-key',IMGBB_UPLOAD_URL:'https://api.imgbb.com/1/upload',SUPABASE_URL:live?process.env.NEXT_PUBLIC_SUPABASE_URL:'https://configuration.invalid',SUPABASE_ANON_KEY:live?process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY:'mock'})+';export function getPublicEnvError(){return null;}';}}]});
   await uiServer.listen();
   const uiPort=uiServer.httpServer.address().port;
   await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true,screenWidth:390,screenHeight:844});
   await command('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
-  if(live)await command('Page.addScriptToEvaluateOnNewDocument',{source:'window.ciLiveSetup='+JSON.stringify(liveConfig)+';'});
   await command('Page.navigate',{url:'http://127.0.0.1:'+uiPort+'/scripts/media-ui-fixture.html'});
   const evaluate=async expression=>{const r=await command('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result?.value;};
   const until=async (fn,label,ms=30000)=>{const end=Date.now()+ms;while(Date.now()<end){try{if(await fn())return;}catch{}await sleep(150);}throw Error(label+' timeout');};
@@ -280,7 +279,7 @@ try {
     const shot=await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});fs.writeFileSync('test-evidence/live-mobile-backup.png',Buffer.from(shot.data,'base64'));
     const result={passed:true,actualP2P:true,actualImgBB:true,actualSB:true,peerRead:true,adminRead:true,outsiderDenied:true,reportReview:true,actualSBImageRows:1};
     fs.writeFileSync('test-evidence/live-result.json',JSON.stringify(result,null,2));console.log('LIVE_MEDIA_PASS '+JSON.stringify(result));
-  } else for(const [name,method] of [['01-image-hidden','imageHidden'],['02-image-revealed-backup','imageRevealed'],['03-video-playback','videoPlayback'],['04-voice-invitation','voiceInvite'],['05-voice-connected','voiceConnected'],['06-video-upgrade-consent','upgradeInvite'],['07-video-connected','videoConnected'],['08-camera-off','cameraOff'],['09-hangup-and-reject-file','hangup']]){
+  } else for(const [name,method] of [['01-image-hidden','imageHidden'],['02-image-revealed-backup','imageRevealed'],['03-video-playback','videoPlayback'],['04-voice-invitation','voiceInvite'],['05-voice-connected','voiceConnected'],['06-video-upgrade-consent','upgradeInvite'],['07-video-connected','videoConnected'],['08-camera-off','cameraOff'],['09-hangup-and-reject-file','hangup'],['10-disconnect','disconnect']]){
     const result=await Promise.race([evaluate('window.ciMedia.'+method+'()'),timeout(45000,method)]);
     if(result?.passed!==true)throw Error(method+' returned no successful result');
     await sleep(350);
@@ -313,7 +312,7 @@ try {
   if (chromeStderr) console.error('Chrome stderr tail:', chromeStderr);
   process.exitCode = 1;
 } finally {
-  if(liveFixture){try{await liveFixture.cleanup();console.log('LIVE_FIXTURE_CLEANUP_PASS');}catch(e){console.error(e.message);process.exitCode=1;}}
+  if(liveFixture){try{await liveFixture.cleanup();console.log(process.env.CHAT_FIXTURE_FILE?'OPERATOR_FIXTURE_CLEANUP_PENDING':'LIVE_FIXTURE_CLEANUP_PASS');}catch(e){console.error(e.message);process.exitCode=1;}}
   await uiServer?.close();
   socket?.close();
   chrome?.kill('SIGTERM');

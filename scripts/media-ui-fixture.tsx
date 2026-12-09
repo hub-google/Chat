@@ -6,7 +6,8 @@ import { retryImageBackups } from '../src/lib/imageBackup';
 import { evidenceImage } from '../src/lib/reportEvidence';
 import { supabase } from '../src/lib/supabase';
 import { retryOutbox } from '../src/lib/messageOutbox';
-const live=(window as unknown as {ciLiveSetup?:{room:string;a:string;b:string;session:{access_token:string;refresh_token:string}}}).ciLiveSetup;
+import { getLiveConfig } from './ci-live-config';
+const live=getLiveConfig();
 if(live){const r=await supabase.auth.setSession(live.session);if(r.error)throw r.error;}
 
 const ci=globalThis as typeof globalThis & {ciOutbox: Array<{id:string;content:string;type:string}>;ciMedia?:Record<string,unknown>};
@@ -137,5 +138,15 @@ ci.ciMedia={
     await until(()=>ma.snapshot().notice.includes('僅支援')&&!ma.snapshot().busy,'reject other files');
     assert(mb.snapshot().items.length===2&&!ma.snapshot().local&&!mb.snapshot().local,'hangup or rejection failed');
     status('PASS 09：雙方掛斷，PDF 被拒絕，無額外媒體送達');return {passed:true};
+  },
+  async disconnect(){
+    // A different call direction avoids the receiver's earlier invite cooldown.
+    await click('b','語音');await until(()=>ma.snapshot().phase==='incoming','new incoming call');
+    await click('a','接聽');await until(()=>ma.snapshot().phase==='active'&&mb.snapshot().phase==='active','second call active',25000);
+    const tracks=[...ma.snapshot().local!.getTracks(),...mb.snapshot().local!.getTracks()];
+    a.close();
+    await until(()=>!ma.snapshot().ready&&!mb.snapshot().ready&&ma.snapshot().phase==='idle'&&mb.snapshot().phase==='idle','disconnect closes both calls',25000);
+    assert(tracks.every(t=>t.readyState==='ended'),'microphone still capturing after disconnect');
+    status('PASS 10：連線突然中斷，雙方通話停止，麥克風釋放');return {passed:true,endedTracks:tracks.length};
   }
 };

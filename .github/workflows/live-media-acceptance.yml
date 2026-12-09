@@ -1,15 +1,23 @@
 name: CHAT isolated live media acceptance
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/live-media-acceptance.yml'
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: chat-isolated-live-media
   cancel-in-progress: false
+env:
+  NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+  CHAT_FIXTURE_FILE: /tmp/chat-ci-fixture-${{ github.run_id }}-${{ github.run_attempt }}.json
 jobs:
   live:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -17,19 +25,27 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - name: Register anonymous test accounts without service key
+        run: node scripts/register_ci_fixture.mjs live a b outsider admin
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-registration
+          path: test-fixture-registration/registration.json
+          if-no-files-found: warn
+          retention-days: 1
       - run: sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk
-      - name: Real image archive and admin/report access on isolated fixture accounts
+      - name: Test real image archive, peer and administrator access
         env:
           CHAT_LIVE_ACCEPTANCE: '1'
-          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
           NEXT_PUBLIC_IMGBB_API_KEY: ${{ secrets.NEXT_PUBLIC_IMGBB_API_KEY }}
-          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: node scripts/webrtc_browser_smoke.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: isolated-live-media-evidence
+          name: live-mobile-evidence
           path: test-evidence/
           if-no-files-found: warn
           retention-days: 7
+      - if: always()
+        run: rm -f "$CHAT_FIXTURE_FILE"
