@@ -11,7 +11,7 @@ import react from '@vitejs/plugin-react';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const timeout = (ms, label) => new Promise((_, reject) =>
-  setTimeout(() => reject(new Error(label + ' timed out after ' + ms + 'ms')), ms));
+  setTimeout(() => reject(new Error(label + ' timed out after ' + ms + 'ms')), ms).unref());
 
 const browserPath = [process.env.CHROME_BIN, 'google-chrome', 'chromium', 'chromium-browser']
   .filter(Boolean)
@@ -231,7 +231,7 @@ try {
   uiServer=await createViteServer({configFile:false,server:{host:'127.0.0.1',port:0,strictPort:true,hmr:false},plugins:[react(),{name:'isolated-media-test-boundaries',enforce:'pre',resolveId(source,importer){if(source==='./messageOutbox'&&importer?.endsWith('/src/lib/imageBackup.ts'))return '\0ci-outbox';if(source==='./env'&&importer?.endsWith('/src/lib/imageUpload.ts'))return '\0ci-env';},load(id){if(id==='\0ci-outbox')return 'export async function stageMessage(message){globalThis.ciOutbox.push(message);}';if(id==='\0ci-env')return "export const env={IMGBB_API_KEY:'fake-ci-key',IMGBB_UPLOAD_URL:'https://api.imgbb.com/1/upload'};";}}]});
   await uiServer.listen();
   const uiPort=uiServer.httpServer.address().port;
-  await command('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+  await command('Emulation.setDeviceMetricsOverride',{width:1440,height:1200,deviceScaleFactor:1,mobile:false});
   await command('Page.navigate',{url:'http://127.0.0.1:'+uiPort+'/scripts/media-ui-fixture.html'});
   const evaluate=async expression=>{const r=await command('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result?.value;};
   const until=async (fn,label,ms=30000)=>{const end=Date.now()+ms;while(Date.now()<end){try{if(await fn())return;}catch{}await sleep(150);}throw Error(label+' timeout');};
