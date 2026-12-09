@@ -9,7 +9,7 @@ import react from '@vitejs/plugin-react';
 import assert from 'node:assert/strict';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const dir=fs.mkdtempSync(path.join(process.cwd(),'scripts','.chat-ui-'));
+const dir=fs.mkdtempSync(path.join(process.cwd(),'scripts','chat-ui-fixture-'));
 const chromeDir=fs.mkdtempSync(path.join(os.tmpdir(),'chat-ui-chrome-'));
 const out=path.resolve('test-artifacts/chat-ui');
 fs.mkdirSync(out,{recursive:true});
@@ -56,8 +56,8 @@ let server,chrome,socket;
 try {
  server=await createServer({configFile:false,root:process.cwd(),plugins:[{name:'chat-ui-stubs',enforce:'pre',resolveId(source){
   const key=source==='next/image'?'image':/^(?:\.\.\/lib\/|\.\/)(supabase|user|webrtc)$/.exec(source)?.[1];
-  if(key)return '\\0chat-ui:'+key;
- },load(id){if(id.startsWith('\\0chat-ui:'))return stubs[id.slice('\\0chat-ui:'.length)]}},react()],server:{host:'127.0.0.1',port:0}});
+  if(key)return '\0chat-ui:'+key;
+ },load(id){if(id.startsWith('\0chat-ui:'))return stubs[id.slice('\0chat-ui:'.length)]}},react()],server:{host:'127.0.0.1',port:0}});
  await server.listen();
  const port=server.httpServer.address().port;
  const url='http://127.0.0.1:'+port+'/'+path.relative(process.cwd(),dir).replaceAll(path.sep,'/')+'/index.html';

@@ -48,7 +48,8 @@ export function ChatWindow() {
   const [peerLeft, setPeerLeft] = useState(false);
   const [panicMode, setPanicMode] = useState(false);
   const [showSuccessMsg, setShowSuccessMsg] = useState(false);
-  const [peerProfile, setPeerProfile] = useState<PeerProfile | null>(null);
+  const [peerProfileEntry, setPeerProfileEntry] = useState<{ matchId: string; profile: PeerProfile } | null>(null);
+  const peerProfile = peerProfileEntry && peerProfileEntry.matchId === matchId ? peerProfileEntry.profile : null;
   const [peerDistanceKm, setPeerDistanceKm] = useState<number | null>(null);
   
   const rtcManager = useRef<WebRTCManager | null>(null);
@@ -82,7 +83,7 @@ export function ChatWindow() {
       setPeerLeft(false);
       setConnectionState('connecting');
       setNotice('');
-      setPeerProfile(null);
+      setPeerProfileEntry(null);
       setPeerDistanceKm(null);
       takeoverRole.current = null;
       openingMessageSent.current = false;
@@ -187,8 +188,8 @@ export function ChatWindow() {
       if (error) {
         // Compatibility during database rollback; no raw IP is requested.
         const { data: fallback } = await supabase.rpc('get_peer_profile', { p_match_id: matchId });
-        if (active && fallback?.[0]) setPeerProfile(fallback[0]);
-      } else if (profiles?.[0]) setPeerProfile(profiles[0]);
+        if (active && fallback?.[0]) setPeerProfileEntry({ matchId, profile: fallback[0] });
+      } else if (profiles?.[0]) setPeerProfileEntry({ matchId, profile: profiles[0] });
     };
     void fetchProfile().catch(() => {});
     return () => { active = false; };
