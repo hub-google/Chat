@@ -1,3 +1,4 @@
+// @ts-expect-error The project omits @types/react-dom; this isolated CI fixture uses the installed runtime.
 import { createRoot } from 'react-dom/client';
 import { PeerMedia } from '../src/lib/peerMedia';
 import { PeerMediaControls, PeerMediaHistory } from '../src/components/PeerMediaPanel';
@@ -24,9 +25,9 @@ const sleep=(ms:number)=>new Promise<void>(r=>setTimeout(r,ms));
 async function until(fn:()=>boolean,label:string,ms=20000){const end=Date.now()+ms;while(Date.now()<end){if(fn())return;await sleep(50);}throw Error(label+' timeout');}
 function assert(ok:unknown,label:string):asserts ok{if(!ok)throw Error(label);}
 const status=(value:string)=>{document.getElementById('status')!.textContent=value;};
-const click=(side:string,text:string)=>{
-  const btn=[...document.querySelectorAll<HTMLButtonElement>('#'+side+' button')].find(b=>!b.disabled&&b.textContent?.trim().startsWith(text));
-  assert(btn,'missing enabled button '+side+' '+text);btn.click();
+const click=async(side:string,text:string)=>{
+  const find=()=>[...document.querySelectorAll<HTMLButtonElement>('#'+side+' button')].find(b=>!b.disabled&&b.textContent?.trim().startsWith(text));
+  await until(()=>!!find(),'enabled button '+side+' '+text);find()!.click();
 };
 function file(side:string,f:File){
   const input=document.querySelector<HTMLInputElement>('#'+side+' input[type=file]')!;
@@ -60,7 +61,7 @@ ci.ciMedia={
     status('PASS 01：圖片送達，接收端預設遮蔽');return {passed:true,bytes:mb.snapshot().items[0].blob.size};
   },
   async imageRevealed(){
-    click('b','顯示圖片');await until(()=>!!document.querySelector<HTMLImageElement>('#b .history img')?.naturalWidth,'image rendered');
+    await click('b','顯示圖片');await until(()=>!!document.querySelector<HTMLImageElement>('#b .history img')?.naturalWidth,'image rendered');
     await retryImageBackups('ci-sender');assert(Number(ci.ciOutbox.length)===0,'failed upload wrote database');
     await retryImageBackups('ci-sender');assert(requests.length===2&&Number(ci.ciOutbox.length)===1,'retry failed');
     assert(requests.every(r=>r.expiration==='5184000'),'wrong expiration');
@@ -78,7 +79,7 @@ ci.ciMedia={
     }finally{stream.getTracks().forEach(t=>t.stop());}
     file('a',clip);await until(()=>ma.snapshot().items.length===2&&mb.snapshot().items.length===2,'video delivered');
     assert(!document.querySelector('#b .history video'),'video displayed without consent');
-    click('b','顯示影片');const get=()=>document.querySelector<HTMLVideoElement>('#b .history video');
+    await click('b','顯示影片');const get=()=>document.querySelector<HTMLVideoElement>('#b .history video');
     await until(()=>!!get()&&get()!.readyState>=2,'video decoded');const v=get()!;v.muted=true;await v.play();
     await until(()=>v.currentTime>0.1,'video playing');v.pause();
     assert(requests.length===2,'video unexpectedly uploaded');
@@ -88,34 +89,34 @@ ci.ciMedia={
     status('PASS 03：影片直傳與播放；檢舉擷取畫面（ImgBB 模擬），不備份完整影片');return {passed:true,bytes:clip.size,decodedWidth:v.videoWidth,playbackSeconds:v.currentTime,evidenceFrames:evidence.length};
   },
   async voiceInvite(){
-    click('a','語音');await until(()=>mb.snapshot().phase==='incoming'&&!![...document.querySelectorAll('#b button')].find(x=>x.textContent==='接聽'),'incoming call');
+    await click('a','語音');await until(()=>mb.snapshot().phase==='incoming'&&!![...document.querySelectorAll('#b button')].find(x=>x.textContent==='接聽'),'incoming call');
     assert(!ma.snapshot().local&&!mb.snapshot().local,'media captured before consent');status('PASS 04：來電邀請，接聽前不開啟麥克風');return {passed:true};
   },
   async voiceConnected(){
-    click('b','接聽');await until(()=>ma.snapshot().phase==='active'&&mb.snapshot().phase==='active','voice active',25000);
+    await click('b','接聽');await until(()=>ma.snapshot().phase==='active'&&mb.snapshot().phase==='active','voice active',25000);
     assert(ma.snapshot().local?.getAudioTracks().length===1&&mb.snapshot().local?.getAudioTracks().length===1,'audio missing');
-    click('a','靜音');await until(()=>ma.snapshot().muted,'mute');assert(!ma.snapshot().local!.getAudioTracks()[0].enabled,'mute track failed');click('a','解除靜音');
+    await click('a','靜音');await until(()=>ma.snapshot().muted,'mute');assert(!ma.snapshot().local!.getAudioTracks()[0].enabled,'mute track failed');await click('a','解除靜音');
     status('PASS 05：雙向語音已接通；靜音與解除靜音通過');return {passed:true};
   },
   async upgradeInvite(){
-    click('a','切換視訊');await until(()=>mb.snapshot().upgrade==='incoming','video consent request');
+    await click('a','切換視訊');await until(()=>mb.snapshot().upgrade==='incoming','video consent request');
     assert(!ma.snapshot().local?.getVideoTracks().length&&!mb.snapshot().local?.getVideoTracks().length,'camera started early');
     status('PASS 06：語音中邀請切換視訊；等待對方同意');return {passed:true};
   },
   async videoConnected(){
-    click('b','同意');await until(()=>ma.snapshot().kind==='video'&&mb.snapshot().kind==='video','video mode');
-    click('a','開啟相機');click('b','開啟相機');await until(()=>!ma.snapshot().cameraOff&&!mb.snapshot().cameraOff,'camera on');
+    await click('b','同意');await until(()=>ma.snapshot().kind==='video'&&mb.snapshot().kind==='video','video mode');
+    await click('a','開啟相機');await click('b','開啟相機');await until(()=>!ma.snapshot().cameraOff&&!mb.snapshot().cameraOff,'camera on');
     const remote=()=>Array.from(document.querySelectorAll<HTMLVideoElement>('video[aria-label="對方"]'));
     await until(()=>remote().length===2&&remote().every(v=>v.videoWidth>0&&v.readyState>=2),'remote video decoded');
     status('PASS 07：雙方同意後開啟攝影機，雙向畫面成功解碼（模擬攝影機）');return {passed:true,remoteVideoSizes:remote().map(v=>[v.videoWidth,v.videoHeight])};
   },
   async cameraOff(){
-    const track=ma.snapshot().local!.getVideoTracks()[0];click('a','關閉相機');await until(()=>ma.snapshot().cameraOff,'camera off');
+    const track=ma.snapshot().local!.getVideoTracks()[0];await click('a','關閉相機');await until(()=>ma.snapshot().cameraOff,'camera off');
     assert(track.readyState==='ended'&&!ma.snapshot().local!.getVideoTracks().length,'camera not released');
     status('PASS 08：關閉相機，實際停止本機攝影機 track');return {passed:true,trackState:track.readyState};
   },
   async hangup(){
-    click('a','掛斷');await until(()=>ma.snapshot().phase==='idle'&&mb.snapshot().phase==='idle','hangup');
+    await click('a','掛斷');await until(()=>ma.snapshot().phase==='idle'&&mb.snapshot().phase==='idle','hangup');
     file('a',new File(['not a supported file'],'test.pdf',{type:'application/pdf'}));
     await until(()=>ma.snapshot().notice.includes('僅支援')&&!ma.snapshot().busy,'reject other files');
     assert(mb.snapshot().items.length===2&&!ma.snapshot().local&&!mb.snapshot().local,'hangup or rejection failed');
