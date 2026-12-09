@@ -1,0 +1,124 @@
+import { createRoot } from 'react-dom/client';
+import { PeerMedia } from '../src/lib/peerMedia';
+import { PeerMediaControls, PeerMediaHistory } from '../src/components/PeerMediaPanel';
+import { retryImageBackups } from '../src/lib/imageBackup';
+import { evidenceImage } from '../src/lib/reportEvidence';
+
+const ci=globalThis as typeof globalThis & {ciOutbox: Array<{id:string;content:string;type:string}>;ciMedia?:Record<string,unknown>};
+ci.ciOutbox=[];
+const requests: Array<{expiration:string|null;name:string;size:number}>=[];
+const realFetch=window.fetch.bind(window);
+let failOnce=true;
+window.fetch=async(input,init)=>{
+  const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url,location.href);
+  if(url.hostname==='api.imgbb.com'){
+    const image=(init?.body as FormData)?.get('image');
+    if(!(image instanceof File))throw Error('Expected JPEG multipart body');
+    requests.push({expiration:url.searchParams.get('expiration'),name:image.name,size:image.size});
+    if(failOnce){failOnce=false;return new Response(JSON.stringify({success:false,error:{message:'CI simulated failure'}}),{status:503});}
+    return new Response(JSON.stringify({success:true,data:{url:'https://i.ibb.co/ci-only/test.jpg'}}),{status:200});
+  }
+  return realFetch(input,init);
+};
+const sleep=(ms:number)=>new Promise<void>(r=>setTimeout(r,ms));
+async function until(fn:()=>boolean,label:string,ms=20000){const end=Date.now()+ms;while(Date.now()<end){if(fn())return;await sleep(50);}throw Error(label+' timeout');}
+function assert(ok:unknown,label:string):asserts ok{if(!ok)throw Error(label);}
+const status=(value:string)=>{document.getElementById('status')!.textContent=value;};
+const click=(side:string,text:string)=>{
+  const btn=[...document.querySelectorAll<HTMLButtonElement>('#'+side+' button')].find(b=>!b.disabled&&b.textContent?.trim().startsWith(text));
+  assert(btn,'missing enabled button '+side+' '+text);btn.click();
+};
+function file(side:string,f:File){
+  const input=document.querySelector<HTMLInputElement>('#'+side+' input[type=file]')!;
+  assert(input,'file input missing');const data=new DataTransfer();data.items.add(f);input.files=data.files;input.dispatchEvent(new Event('change',{bubbles:true}));
+}
+const NativeRTC=window.RTCPeerConnection;
+window.RTCPeerConnection=class extends NativeRTC{constructor(){super({iceServers:[]});}};
+const a=new RTCPeerConnection(),b=new RTCPeerConnection();
+const ma=new PeerMedia(a.createDataChannel('media-v1',{ordered:true}),'ci-room:ci-sender');
+const mb=await new Promise<PeerMedia>((resolve,reject)=>{
+  b.ondatachannel=e=>resolve(new PeerMedia(e.channel,'ci-room:ci-receiver'));
+  void (async()=>{await a.setLocalDescription(await a.createOffer());await until(()=>a.iceGatheringState==='complete','offer ICE');await b.setRemoteDescription(a.localDescription!);await b.setLocalDescription(await b.createAnswer());await until(()=>b.iceGatheringState==='complete','answer ICE');await a.setRemoteDescription(b.localDescription!);})().catch(reject);
+});
+createRoot(document.getElementById('root')!).render(<div className="peers">
+  <section className="peer" id="a"><h2>使用者 A · 傳送端</h2><PeerMediaControls session={ma} disabled={false}/><div className="history"><PeerMediaHistory session={ma}/></div></section>
+  <section className="peer" id="b"><h2>使用者 B · 接收端</h2><PeerMediaControls session={mb} disabled={false}/><div className="history"><PeerMediaHistory session={mb}/></div></section>
+</div>);
+await until(()=>ma.snapshot().ready&&mb.snapshot().ready&&!!document.querySelector('#a button'),'media and UI');
+const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;const ctx=canvas.getContext('2d')!;
+function draw(label:string){ctx.fillStyle='#2563eb';ctx.fillRect(0,0,320,180);ctx.fillStyle='#fff';ctx.font='bold 22px sans-serif';ctx.fillText(label,20,90);ctx.font='14px sans-serif';ctx.fillText('Synthetic CI test media',20,120);}
+draw('CHAT IMAGE TEST');
+let clip:File;
+ci.ciMedia={
+  ready:true,
+  async imageHidden(){
+    const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(v=>v?resolve(v):reject(Error('JPEG encode failed')),'image/jpeg'));
+    file('a',new File([blob],'test.jpg',{type:'image/jpeg'}));
+    await until(()=>ma.snapshot().items.length===1&&mb.snapshot().items.length===1,'image delivered');
+    await until(()=>!![...document.querySelectorAll('#b button')].find(x=>x.textContent?.includes('顯示圖片')),'image hidden');
+    assert(!document.querySelector('#b .history img'),'incoming image displayed without consent');
+    status('PASS 01：圖片送達，接收端預設遮蔽');return {passed:true,bytes:mb.snapshot().items[0].blob.size};
+  },
+  async imageRevealed(){
+    click('b','顯示圖片');await until(()=>!!document.querySelector<HTMLImageElement>('#b .history img')?.naturalWidth,'image rendered');
+    await retryImageBackups('ci-sender');assert(Number(ci.ciOutbox.length)===0,'failed upload wrote database');
+    await retryImageBackups('ci-sender');assert(requests.length===2&&Number(ci.ciOutbox.length)===1,'retry failed');
+    assert(requests.every(r=>r.expiration==='5184000'),'wrong expiration');
+    assert(ci.ciOutbox[0].type==='image'&&ci.ciOutbox[0].content.startsWith('https://i.ibb.co/'),'only URL may enter SB outbox');
+    status('PASS 02：圖片顯示；ImgBB 503 後重試成功（模擬），60 天期限，SB 僅網址');return {passed:true,requests:requests.length,expiration:requests[1].expiration,outboxWrites:ci.ciOutbox.length};
+  },
+  async videoPlayback(){
+    const stream=canvas.captureStream(15);
+    try{
+      const recorder=new MediaRecorder(stream,{mimeType:'video/webm'});const chunks:Blob[]=[];
+      recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
+      const stopped=new Promise<void>(resolve=>{recorder.onstop=()=>resolve();});recorder.start(200);
+      for(let i=0;i<12;i++){draw('VIDEO FRAME '+i);await sleep(100);}
+      recorder.stop();await stopped;clip=new File(chunks,'test.webm',{type:'video/webm'});
+    }finally{stream.getTracks().forEach(t=>t.stop());}
+    file('a',clip);await until(()=>ma.snapshot().items.length===2&&mb.snapshot().items.length===2,'video delivered');
+    assert(!document.querySelector('#b .history video'),'video displayed without consent');
+    click('b','顯示影片');const get=()=>document.querySelector<HTMLVideoElement>('#b .history video');
+    await until(()=>!!get()&&get()!.readyState>=2,'video decoded');const v=get()!;v.muted=true;await v.play();
+    await until(()=>v.currentTime>0.1,'video playing');v.pause();
+    assert(requests.length===2,'video unexpectedly uploaded');
+    const evidence=await evidenceImage(mb.snapshot().items[1]);
+    assert(evidence.length>=1&&evidence.length<=2&&evidence.every(x=>x.imageUrl),'video frame evidence failed');
+    assert(requests.every(r=>r.expiration==='5184000'),'evidence expiry failed');
+    status('PASS 03：影片直傳與播放；檢舉擷取畫面（ImgBB 模擬），不備份完整影片');return {passed:true,bytes:clip.size,decodedWidth:v.videoWidth,playbackSeconds:v.currentTime,evidenceFrames:evidence.length};
+  },
+  async voiceInvite(){
+    click('a','語音');await until(()=>mb.snapshot().phase==='incoming'&&!![...document.querySelectorAll('#b button')].find(x=>x.textContent==='接聽'),'incoming call');
+    assert(!ma.snapshot().local&&!mb.snapshot().local,'media captured before consent');status('PASS 04：來電邀請，接聽前不開啟麥克風');return {passed:true};
+  },
+  async voiceConnected(){
+    click('b','接聽');await until(()=>ma.snapshot().phase==='active'&&mb.snapshot().phase==='active','voice active',25000);
+    assert(ma.snapshot().local?.getAudioTracks().length===1&&mb.snapshot().local?.getAudioTracks().length===1,'audio missing');
+    click('a','靜音');await until(()=>ma.snapshot().muted,'mute');assert(!ma.snapshot().local!.getAudioTracks()[0].enabled,'mute track failed');click('a','解除靜音');
+    status('PASS 05：雙向語音已接通；靜音與解除靜音通過');return {passed:true};
+  },
+  async upgradeInvite(){
+    click('a','切換視訊');await until(()=>mb.snapshot().upgrade==='incoming','video consent request');
+    assert(!ma.snapshot().local?.getVideoTracks().length&&!mb.snapshot().local?.getVideoTracks().length,'camera started early');
+    status('PASS 06：語音中邀請切換視訊；等待對方同意');return {passed:true};
+  },
+  async videoConnected(){
+    click('b','同意');await until(()=>ma.snapshot().kind==='video'&&mb.snapshot().kind==='video','video mode');
+    click('a','開啟相機');click('b','開啟相機');await until(()=>!ma.snapshot().cameraOff&&!mb.snapshot().cameraOff,'camera on');
+    const remote=()=>Array.from(document.querySelectorAll<HTMLVideoElement>('video[aria-label="對方"]'));
+    await until(()=>remote().length===2&&remote().every(v=>v.videoWidth>0&&v.readyState>=2),'remote video decoded');
+    status('PASS 07：雙方同意後開啟攝影機，雙向畫面成功解碼（模擬攝影機）');return {passed:true,remoteVideoSizes:remote().map(v=>[v.videoWidth,v.videoHeight])};
+  },
+  async cameraOff(){
+    const track=ma.snapshot().local!.getVideoTracks()[0];click('a','關閉相機');await until(()=>ma.snapshot().cameraOff,'camera off');
+    assert(track.readyState==='ended'&&!ma.snapshot().local!.getVideoTracks().length,'camera not released');
+    status('PASS 08：關閉相機，實際停止本機攝影機 track');return {passed:true,trackState:track.readyState};
+  },
+  async hangup(){
+    click('a','掛斷');await until(()=>ma.snapshot().phase==='idle'&&mb.snapshot().phase==='idle','hangup');
+    file('a',new File(['not a supported file'],'test.pdf',{type:'application/pdf'}));
+    await until(()=>ma.snapshot().notice.includes('僅支援')&&!ma.snapshot().busy,'reject other files');
+    assert(mb.snapshot().items.length===2&&!ma.snapshot().local&&!mb.snapshot().local,'hangup or rejection failed');
+    status('PASS 09：雙方掛斷，PDF 被拒絕，無額外媒體送達');return {passed:true};
+  }
+};

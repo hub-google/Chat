@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import ts from 'typescript';
+import { createServer as createViteServer } from 'vite';
+import react from '@vitejs/plugin-react';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const timeout = (ms, label) => new Promise((_, reject) =>
@@ -144,6 +146,7 @@ let chromeStopped = false;
 let chromeFailure = '';
 let chromeStderr = '';
 let socket;
+let uiServer;
 try {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const localPort = server.address().port;
@@ -223,11 +226,33 @@ try {
   if (report.result?.value?.passed !== true) throw new Error('Browser test returned no successful result');
   console.log('PASS: real Chromium P2P text, binary chunks, audio/video tracks and media validation, ' +
     JSON.stringify(report.result.value));
+  fs.mkdirSync('test-evidence',{recursive:true});
+  fs.writeFileSync('test-evidence/protocol-results.json',JSON.stringify(report.result.value,null,2));
+  uiServer=await createViteServer({configFile:false,server:{host:'127.0.0.1',port:0,strictPort:true,hmr:false},plugins:[react(),{name:'isolated-media-test-boundaries',enforce:'pre',resolveId(source,importer){if(source==='./messageOutbox'&&importer?.endsWith('/src/lib/imageBackup.ts'))return '\0ci-outbox';if(source==='./env'&&importer?.endsWith('/src/lib/imageUpload.ts'))return '\0ci-env';},load(id){if(id==='\0ci-outbox')return 'export async function stageMessage(message){globalThis.ciOutbox.push(message);}';if(id==='\0ci-env')return "export const env={IMGBB_API_KEY:'fake-ci-key',IMGBB_UPLOAD_URL:'https://api.imgbb.com/1/upload'};";}}]});
+  await uiServer.listen();
+  const uiPort=uiServer.httpServer.address().port;
+  await command('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+  await command('Page.navigate',{url:'http://127.0.0.1:'+uiPort+'/scripts/media-ui-fixture.html'});
+  const evaluate=async expression=>{const r=await command('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result?.value;};
+  const until=async (fn,label,ms=30000)=>{const end=Date.now()+ms;while(Date.now()<end){try{if(await fn())return;}catch{}await sleep(150);}throw Error(label+' timeout');};
+  await until(()=>evaluate('Boolean(window.ciMedia?.ready)'), 'UI harness ready',45000);
+  const results=[];
+  for(const [name,method] of [['01-image-hidden','imageHidden'],['02-image-revealed-backup','imageRevealed'],['03-video-playback','videoPlayback'],['04-voice-invitation','voiceInvite'],['05-voice-connected','voiceConnected'],['06-video-upgrade-consent','upgradeInvite'],['07-video-connected','videoConnected'],['08-camera-off','cameraOff'],['09-hangup-and-reject-file','hangup']]){
+    const result=await Promise.race([evaluate('window.ciMedia.'+method+'()'),timeout(45000,method)]);
+    if(result?.passed!==true)throw Error(method+' returned no successful result');
+    await sleep(350);
+    const shot=await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+    fs.writeFileSync('test-evidence/'+name+'.png',Buffer.from(shot.data,'base64'));
+    results.push({name,...result});
+    fs.writeFileSync('test-evidence/ui-results.json',JSON.stringify(results,null,2));
+    console.log('MEDIA_UI_PASS '+name+' '+JSON.stringify(result));
+  }
 } catch (error) {
   console.error('FAIL: Chrome/WebRTC browser smoke:', error);
   if (chromeStderr) console.error('Chrome stderr tail:', chromeStderr);
   process.exitCode = 1;
 } finally {
+  await uiServer?.close();
   socket?.close();
   chrome?.kill('SIGTERM');
   await new Promise((resolve) => server.close(resolve));

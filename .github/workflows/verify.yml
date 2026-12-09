@@ -21,6 +21,14 @@ jobs:
       - run: npm test
       - name: Browser WebRTC P2P smoke (real Chrome, no Supabase quota)
         run: node scripts/webrtc_browser_smoke.mjs
+      - name: Upload actual browser screenshots and test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chat-media-browser-evidence
+          path: test-evidence/
+          if-no-files-found: warn
+          retention-days: 7
       - run: npm run lint
       - run: npm run build
         env:

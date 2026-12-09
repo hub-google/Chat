@@ -163,3 +163,7 @@ P2P 圖片送達後，由傳送端將壓縮 JPEG（不含原始 EXIF）放入獨
 ## 2026-12-09 配對資訊
 
 聊天室右上角顯示 IP 推估地區（國家及縣市／第一級行政區），由既有配對前 IP 查詢資料經受權限保護的 RPC 回傳；不傳回原始 IP、經緯度或第三級行政區。資料由瀏覽器查詢，可能被修改，不是經認證的位置。查詢失敗顯示未知地區；不增加聊天輪詢。對方檔案初次顯示 10 秒後自動收合，手動展開保持開啟。P2P 直連仍可能暴露 IP。既有資料庫套用 scripts/tunnel_peer_coarse_ip_area.sql，新安裝已包含對應 SQL。
+
+
+## 媒體 UI 驗收截圖
+Verify workflow 會在真實 Chromium 執行實際 PeerMediaPanel + PeerMedia 的本機雙端測試，使用模擬影音裝置、合成 JPEG/WebM、模擬 ImgBB HTTP 503/200 與 SB outbox；將九張 PNG 實際瀏覽器截圖及 JSON 結果上傳至 Actions artifact `chat-media-browser-evidence`（7 天）。不使用正式帳號或真人聊天資料，不是完整正式網站或跨電信商驗收。
