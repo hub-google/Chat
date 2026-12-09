@@ -493,9 +493,11 @@ export function ChatWindow() {
       const candidates=mediaSession?.snapshot().items.filter(item=>!item.own).slice(-3)??[];
       const extra:ReportEvidence[]=[];
       for(const item of candidates){
-        if(item.mime.startsWith('video/')){extra.push({sender:'peer',text:'收到影片（'+Math.ceil(item.blob.size/1024)+' KB；未上傳影片本體）'});continue;}
         const archived=snapshot.find(m=>m.imageUrl&&messages.some(x=>x.id===item.id&&x.imageUrl===m.imageUrl));
-        if(!archived)extra.push(await evidenceImage(item));
+        if(!archived) {
+          try { extra.push(...await evidenceImage(item)); }
+          catch { extra.push({sender:'peer',text:'媒體證據備份失敗（'+item.mime+'，'+Math.ceil(item.blob.size/1024)+' KB）'}); }
+        }
       }
       snapshot.push(...extra);
     }
@@ -674,7 +676,7 @@ export function ChatWindow() {
             </select>
             <textarea value={reportDetails} onChange={e => setReportDetails(e.target.value)} placeholder="請描述詳細情況..." style={{ width: '100%', padding: '8px', height: '80px', marginBottom: '12px', color: 'black' }} />
             <p style={{ fontSize: 12, color: '#666' }}>送出檢舉時，將會一併夾帶最近 10 則對話紀錄供管理員審核。</p>
-            <label style={{display:'block',fontSize:13,color:'#334155',marginBottom:12}}><input type="checkbox" checked={attachEvidence} disabled={reportBusy} onChange={e=>setAttachEvidence(e.target.checked)} /> 附加最近 3 則收到的媒體證據（圖片上傳 ImgBB 60 天；影片僅附註資訊）</label>
+            <label style={{display:'block',fontSize:13,color:'#334155',marginBottom:12}}><input type="checkbox" checked={attachEvidence} disabled={reportBusy} onChange={e=>setAttachEvidence(e.target.checked)} /> 附加最近 3 則收到的媒體證據（圖片上傳 ImgBB 60 天；影片擷取最多兩張畫面，不保存影片本體）</label>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
               <button onClick={() => setShowReport(false)} style={{ padding: '8px 16px', background: '#f5f5f5', border: 'none', borderRadius: '4px', cursor: 'pointer', color: 'black' }}>取消</button>
               <button disabled={reportBusy} onClick={()=>void submitReport()} style={{ padding: '8px 16px', background: '#ef4444', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}>送出檢舉</button>

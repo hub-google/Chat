@@ -88,10 +88,41 @@ const script = String.raw`(async () => {
     const kinds=[...tracks];
     if(kinds.length!==2)throw Error('missing audio/video');
     // Exercise the application header validation directly from the source module.
-    const {validHeader}=await import('/peer-media.js');
+    const {validHeader,PeerMedia}=await import('/peer-media.js');
     const id='d5b0a6ed-b631-45a3-b990-000000000001';
     if(!validHeader({id,mime:'video/mp4',size:128})||validHeader({id,mime:'application/pdf',size:128}))throw Error('media header validation failed');
-    return { passed: true, latencyMs, chunks:chunks.length, kinds, stats:stats.size, stateA: a.connectionState, stateB: b.connectionState };
+    // Real application protocol, isolated from the production database and ImgBB.
+    const pcA=new RTCPeerConnection({iceServers:[]}),pcB=new RTCPeerConnection({iceServers:[]});
+    let ma,mb;
+    const waitFor=async(fn,label,ms=15000)=>{const stop=Date.now()+ms;while(Date.now()<stop){if(fn())return;await new Promise(r=>setTimeout(r,50));}throw Error(label+' timeout');};
+    const NativeRTC=window.RTCPeerConnection;
+    // Only the CI call peer connections omit STUN so this test needs no external network.
+    window.RTCPeerConnection=class extends NativeRTC{constructor(){super({iceServers:[]});}};
+    try{
+      const ch=pcA.createDataChannel('media-v1',{ordered:true});
+      ma=new PeerMedia(ch,'ci-a:'+id);
+      pcB.ondatachannel=e=>{mb=new PeerMedia(e.channel,'ci-b:'+id);};
+      await pcA.setLocalDescription(await pcA.createOffer());await gatheringComplete(pcA);
+      await pcB.setRemoteDescription(pcA.localDescription);
+      await pcB.setLocalDescription(await pcB.createAnswer());await gatheringComplete(pcB);
+      await pcA.setRemoteDescription(pcB.localDescription);
+      await waitFor(()=>ma.snapshot().ready&&mb?.snapshot().ready,'application media channel');
+      const canvas=document.createElement('canvas');canvas.width=320;canvas.height=240;
+      const ctx=canvas.getContext('2d');ctx.fillStyle='#259';ctx.fillRect(0,0,320,240);
+      const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.8));
+      await ma.sendFile(new File([jpeg],'ci.jpg',{type:'image/jpeg'}));
+      await waitFor(()=>ma.snapshot().items.length===1&&mb.snapshot().items.length===1,'application image delivery');
+      if(mb.snapshot().items[0].mime!=='image/jpeg')throw Error('wrong image type');
+      ma.invite('voice');await waitFor(()=>mb.snapshot().phase==='incoming','call invite');
+      await mb.accept();await waitFor(()=>ma.snapshot().phase==='active'&&mb.snapshot().phase==='active','voice call',25000);
+      ma.requestVideo();await waitFor(()=>mb.snapshot().upgrade==='incoming','upgrade invite');
+      mb.respondVideo(true);await waitFor(()=>ma.snapshot().kind==='video'&&mb.snapshot().kind==='video','video consent');
+      await ma.toggleCamera();await mb.toggleCamera();
+      await waitFor(()=>!ma.snapshot().cameraOff&&!mb.snapshot().cameraOff,'camera enabled');
+      await ma.toggleCamera();if(!ma.snapshot().cameraOff||ma.snapshot().local.getVideoTracks().length)throw Error('camera track not stopped');
+      ma.finish();await waitFor(()=>mb.snapshot().phase==='idle','hangup');
+      return {passed:true,latencyMs,chunks:chunks.length,kinds,stats:stats.size,stateA:a.connectionState,stateB:b.connectionState,applicationImage:true,applicationVoice:true,applicationUpgrade:true,applicationHangup:true};
+    } finally{ma?.close();mb?.close();pcA.close();pcB.close();window.RTCPeerConnection=NativeRTC;}
   } finally {
     stream.getTracks().forEach(t=>t.stop());
     a.close();
@@ -185,7 +216,7 @@ try {
   if(!ready)throw Error('Secure localhost browser page did not initialize');
   const report = await Promise.race([
     command('Runtime.evaluate', { expression: script, awaitPromise: true, returnByValue: true }),
-    timeout(45000, 'WebRTC browser test'),
+    timeout(110000, 'WebRTC browser test'),
   ]);
   if (report.exceptionDetails) throw new Error(report.exceptionDetails.text +
     ': ' + (report.exceptionDetails.exception?.description || 'unknown browser error'));

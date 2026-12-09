@@ -235,6 +235,10 @@ export class PeerMedia {
     try {
       if (msg.type==='offer' && pc.signalingState==='stable' && !pc.remoteDescription) {
         await pc.setRemoteDescription({type:'offer',sdp:msg.sdp});
+        if(this.state.kind==='voice') {
+          const video=pc.getTransceivers().find(t=>t.receiver.track.kind==='video');
+          if(video)video.direction='sendrecv';
+        }
         await pc.setLocalDescription(await pc.createAnswer());
         await this.gather(pc);
         if (this.callId===id && !this.send({type:'answer',id,sdp:pc.localDescription?.sdp})) this.finish('無法傳送通話協商');
