@@ -2,7 +2,7 @@ import {login,readFixture,waitFixture} from './live_test_accounts.mjs';
 import ts from 'typescript';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -33,7 +33,9 @@ const names=process.platform==='darwin'
 const browser=names.find(n=>n.startsWith('/')?existsSync(n):spawnSync('which',[n],{stdio:'ignore'}).status===0);
 if(!browser)throw Error('No Chrome found on '+process.platform);
 const folder=mkdtempSync(join(tmpdir(),'tunnel-remote-p2p-'));
-let server,chrome,socket,stderr='',me,roomId,evaluateBrowser;
+let server,chrome,socket,stderr='',me,roomId,evaluateBrowser,capture;
+const out='test-evidence/cross-'+role;
+mkdirSync(out,{recursive:true});
 async function launch(){
   const source=ts.transpileModule(readFileSync(new URL('../src/lib/peerMedia.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText.replace(/from ['"]\.\/imageBackup['"]/g,"from '/backup-stub.js'");
   server=createServer((q,r)=>{if(q.url==='/peer-media.js'||q.url==='/backup-stub.js'){r.writeHead(200,{'content-type':'text/javascript'});r.end(q.url==='/peer-media.js'?source:'export async function queueImageBackup() {}');return;}r.writeHead(200,{'content-type':'text/html'});r.end('<!doctype html><title>Cross-host WebRTC smoke</title>')});
@@ -81,6 +83,7 @@ async function launch(){
   await command('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
   await command('Page.navigate',{url:origin});
   await until(()=>evaluate('location.origin==='+JSON.stringify(origin)+' && document.readyState==="complete" && isSecureContext && typeof RTCPeerConnection==="function"'),20000,'Secure browser document',150);
+  capture=async name=>{const image=await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});writeFileSync(out+'/'+name+'.png',Buffer.from(image.data,'base64'));};
   return evaluate;
 }
 const setup=[
@@ -203,17 +206,32 @@ try {
     const v=document.createElement('video');v.muted=true;v.autoplay=true;v.playsInline=true;v.srcObject=m.snapshot().remote;document.body.append(v);
     await v.play();await wait(()=>v.videoWidth>0&&v.readyState>=2,'remote camera decoded',35000);
     // Both sides prove decoded frames before either side hangs up.
+    const audio=await m.pc.getStats();
+    const audioBytes=[...audio.values()].filter(s=>s.type==='inbound-rtp'&&s.kind==='audio').reduce((n,s)=>n+(s.bytesReceived||0),0);
+    if(audioBytes<=0)throw Error('No inbound audio RTP');
+    document.body.style.cssText='margin:12px;font:16px system-ui;background:#fff;color:#171717';
+    const title=document.createElement('h2');title.textContent='Cross-host P2P media';document.body.prepend(title);v.style.cssText='width:100%;max-width:366px';
+    const status=document.createElement('p');status.textContent='Remote camera decoded; inbound audio: '+audioBytes+' bytes. Synthetic test devices; no TURN.';document.body.append(status);
     smoke.channel.send('media-pass:'+String(initiator));
     await wait(()=>smoke.received.includes('media-pass:'+String(!initiator)),'peer media success');
-    const result={image:true,video:true,voice:true,videoCall:true,remoteSize:[v.videoWidth,v.videoHeight],synthetic:true};
+    const result={image:true,video:true,voice:true,videoCall:true,remoteSize:[v.videoWidth,v.videoHeight],audioBytes,synthetic:true};
+    smoke.mediaResult=result;
+    await wait(()=>smoke.captureDone===true,'capture',30000);
     if(initiator){await new Promise(r=>setTimeout(r,1000));m.finish();}
     await wait(()=>m.snapshot().phase==='idle','call hangup');
     v.remove();return result;
   })(`+JSON.stringify(initiator)+')';
-  const media=await evaluate(mediaTest);
+  // Take the actual screenshot while both remote camera streams are active.
+  const running=evaluate(mediaTest);
+  const result=await Promise.race([running.then(()=>{throw Error('Media ended before screenshot');}),until(()=>evaluate('smoke.mediaResult||null'),105000,'Live remote camera result',200)]);
+  await capture('mobile-cross-host-video');
+  await evaluate('smoke.captureDone=true');
+  const media=await running;
+  writeFileSync(out+'/result.json',JSON.stringify({stats,...media},null,2));
   console.log('CROSS_HOST_MEDIA_PASS '+JSON.stringify(media));
 }catch(error){
   console.error('CROSS_HOST_FAIL: '+(error.stack||error));
+  writeFileSync(out+'/failure.json',JSON.stringify({phase:'cross-host',message:String(error.message).slice(0,300)},null,2));
   if(evaluateBrowser){
     try{
       const report=await evaluateBrowser([

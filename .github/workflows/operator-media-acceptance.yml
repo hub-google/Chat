@@ -1,6 +1,10 @@
 name: CHAT private mobile live and cross-host acceptance
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/operator-media-acceptance.yml'
 permissions:
   contents: read
 concurrency:
@@ -12,6 +16,7 @@ env:
   CHAT_FIXTURE_FILE: /tmp/chat-ci-fixture-${{ github.run_id }}-${{ github.run_attempt }}.json
 jobs:
   live:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -46,6 +51,7 @@ jobs:
       - if: always()
         run: rm -f "$CHAT_FIXTURE_FILE"
   cross-host:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[cross-host-acceptance]')
     strategy:
       fail-fast: false
       matrix:
@@ -75,5 +81,12 @@ jobs:
         env:
           FIXTURE_ROLE: ${{ matrix.role }}
         run: node scripts/webrtc_cross_host_smoke.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cross-host-evidence-${{ matrix.role }}
+          path: test-evidence/
+          if-no-files-found: warn
+          retention-days: 7
       - if: always()
         run: rm -f "$CHAT_FIXTURE_FILE"
