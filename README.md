@@ -140,3 +140,10 @@ Supabase 設定：開啟 Anonymous Sign-Ins，將 `NEXT_PUBLIC_SUPABASE_URL` 與
 - **套用紀錄**：`scripts/tunnel_shadow_account_bans.sql` 已套用至現有 CHAT 使用的共用 Supabase 專案；資料表封鎖紀錄不開放 `anon` 或 `authenticated` 存取。新安裝環境須先套用既有配對/IP/reCAPTCHA migration 再套用本檔。
 - **測試**：已在正式共用資料庫執行交易式回滾測試，涵蓋管理員封鎖／解封、帳號遭封後修改 `profiles.status` 仍無法解封、IP 封鎖、無配對結果、等待池未寫入、受限者不出現 CAPTCHA 要求。測試資料已回滾。
 - **安全界限**：雖不提供前端提示，高技術使用者仍可能透過 API 差異或長時間無配對推測受限制；不能承諾無法以任何技術手段察覺。此規則只影響 CHAT 既有帳號/IP；裝置指紋目前只記錄，尚未實作裝置級封鎖。
+
+
+## 2026-12-09 P2P 媒體（main 測試）
+
+圖片（JPEG/PNG/WebP）及影片（MP4/WebM）透過獨立、有序 WebRTC DataChannel 傳輸，不使用 ImgBB 或 Supabase Storage。圖片壓縮至最長邊 1920px；原始圖片上限 15 MB、傳送上限 5 MiB，影片 20 MiB；每方向每次連線上限 60 MiB。16 KiB 分片、背壓、格式標頭、接收確認與逾時。收到的圖片及影片預設隱藏，不自動播放。本機 IndexedDB 與文字 outbox 分離，保存 24 小時（下次讀取時清理）。媒體不進入資料庫、文字備份或管理員歷史；目前檢舉只有既有文字上下文，不包含媒體本體。
+
+語音／視訊在雙方同意後建立獨立 WebRTC 媒體連線，透過既有 P2P 通道交換協商 SDP，不新增 SB 信號寫入、輪詢或 Edge Function。支援拒接、掛斷、靜音、關閉與切換相機。配對關閉、封鎖及接管沿用既有控制流並關閉媒體；不錄音錄影。直連可能暴露對方 IP，現階段尚無 TURN，因此無法直接連線的裝置只能使用文字備援，不能傳送媒體或通話。正式匿名隱私需要獨立 TURN 的短效憑證服務及 relay-only 模式；未配置前不得宣稱跨網路可靠性或 IP 隱私。尚待真實雙裝置驗收，不合併 release。

@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { parsePeerEvent, type PeerEvent } from './chatProtocol';
 import { getUserId } from './user';
+import { PeerMedia } from './peerMedia';
 
 type ConnectionState = 'open' | 'closed';
 type SignalKind = 'offer' | 'answer';
@@ -11,6 +12,7 @@ type SignalKind = 'offer' | 'answer';
  */
 export class WebRTCManager {
   private pc: RTCPeerConnection | null = null;
+  private media: PeerMedia | null = null;
   private dataChannel: RTCDataChannel | null = null;
   private matchId: string | null = null;
   private userId: string | null = null;
@@ -22,7 +24,7 @@ export class WebRTCManager {
   private onMessage: (message: PeerEvent) => void;
   private onConnectionState: (state: ConnectionState) => void;
 
-  constructor(onMessage: (message: PeerEvent) => void, onConnectionState: (state: ConnectionState) => void = () => {}) {
+  constructor(onMessage: (message: PeerEvent) => void, onConnectionState: (state: ConnectionState) => void = () => {}, private onMedia?: (session: PeerMedia) => void) {
     this.onMessage = onMessage;
     this.onConnectionState = onConnectionState;
   }
@@ -47,6 +49,7 @@ export class WebRTCManager {
       // A disconnected ICE path may leave DataChannel.readyState as "open".
       // Switch to database polling immediately; switch back if ICE recovers.
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed' || pc.connectionState === 'disconnected') {
+        this.media?.finish('通話連線中斷');
         this.onConnectionState('closed');
       } else if (pc.connectionState === 'connected' && this.dataChannel?.readyState === 'open') {
         this.onConnectionState('open');
@@ -56,8 +59,11 @@ export class WebRTCManager {
     if (isInitiator) {
       this.dataChannel = pc.createDataChannel('chat', { ordered: true });
       this.setupDataChannel();
+      if (this.onMedia) this.attachMedia(pc.createDataChannel('media-v1', { ordered: true }));
     } else {
       pc.ondatachannel = (event) => {
+        if (event.channel.label === 'media-v1' && this.onMedia && !this.media) { this.attachMedia(event.channel); return; }
+        if (event.channel.label !== 'chat' || this.dataChannel) { event.channel.close(); return; }
         this.dataChannel = event.channel;
         this.setupDataChannel();
       };
@@ -98,6 +104,11 @@ export class WebRTCManager {
         this.onConnectionState('closed');
       }
     }
+  }
+
+  private attachMedia(channel: RTCDataChannel) {
+    this.media = new PeerMedia(channel, this.matchId + ':' + this.userId);
+    this.onMedia?.(this.media);
   }
 
   private async waitForIceGathering(pc: RTCPeerConnection): Promise<void> {
@@ -241,6 +252,7 @@ export class WebRTCManager {
     if (this.closing) return;
     this.closing = true;
     if (this.handshakeTimeout) clearTimeout(this.handshakeTimeout);
+    this.media?.close();
     this.dataChannel?.close();
     this.pc?.close();
     this.dataChannel = null;

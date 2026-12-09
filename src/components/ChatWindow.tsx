@@ -6,10 +6,11 @@ import { WebRTCManager } from '../lib/webrtc';
 import { readFallbackPages } from '../lib/fallbackPaging';
 import { supabase } from '../lib/supabase';
 import { TopicCards } from './TopicCards';
-import { Send, Image as ImageIcon, LogOut, CheckCircle2, CheckCheck, Sparkles, AlertTriangle } from 'lucide-react';
+import { Send, LogOut, CheckCircle2, CheckCheck, Sparkles, AlertTriangle } from 'lucide-react';
 import type { StoredChatMessage } from '../lib/idb';
 import { OUTBOX_UPDATED, stageMessage, uploadStagedMessage, type OutboxResult } from '../lib/messageOutbox';
-import { uploadImageBlob } from '../lib/imageUpload';
+import type { PeerMedia } from '../lib/peerMedia';
+import { PeerMediaControls, PeerMediaHistory } from './PeerMediaPanel';
 import { getUserId } from '../lib/user';
 import Image from 'next/image';
 import { useActionDialog } from './useActionDialog';
@@ -29,7 +30,7 @@ export function ChatWindow() {
   const { matchId, status, reset, openingMessage } = useMatchStore();
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
-  const [isUploading, setIsUploading] = useState(false);
+  const [mediaSession, setMediaSession] = useState<PeerMedia | null>(null);
   const [peerTyping, setPeerTyping] = useState(false);
   const [showTopicCards, setShowTopicCards] = useState(false);
   const [connectionState, setConnectionState] = useState<'connecting' | 'p2p' | 'fallback'>('connecting');
@@ -46,7 +47,6 @@ export function ChatWindow() {
   const [peerDistanceKm, setPeerDistanceKm] = useState<number | null>(null);
   
   const rtcManager = useRef<WebRTCManager | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const typingTimeout = useRef<NodeJS.Timeout | null>(null);
   const lastTypingSentAt = useRef(0);
@@ -72,6 +72,7 @@ export function ChatWindow() {
     if (matchId) {
       startTransition(() => {
       setMessages([]);
+      setMediaSession(null);
       setPeerLeft(false);
       setConnectionState('connecting');
       setNotice('');
@@ -239,6 +240,7 @@ export function ChatWindow() {
            if (msg.type === 'leave') {
              setNotice('對方已離開聊天室。');
              setPeerLeft(true);
+             rtcManager.current?.close();
              // Either participant may finalize the room. This covers the case
              // where the departing browser sends a P2P leave but its own
              // database request fails or the page closes immediately after.
@@ -259,7 +261,7 @@ export function ChatWindow() {
              setMessages((prev) => prev.some(item => item.id === msg.message.id) ? prev : [...prev, { ...msg.message, sender: 'peer' }]);
              rtcManager.current?.sendMessage({ type: 'ack', id: msg.message.id });
            }
-         }, (state) => setConnectionState(state === 'open' ? 'p2p' : 'fallback'));
+         }, (state) => setConnectionState(state === 'open' ? 'p2p' : 'fallback'), setMediaSession);
          await rtcManager.current.initConnection(matchId, isInitiator);
       };
       void setupRTC().catch((error: unknown) => {
@@ -528,61 +530,6 @@ export function ChatWindow() {
     }).finally(() => { sendBusy.current = false; });
   };
 
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || peerLeft) return;
-
-    setIsUploading(true);
-
-    try {
-      if (!file.type.startsWith('image/') || file.size > 15 * 1024 * 1024) {
-        throw new Error('請上傳 15 MB 以下的圖片');
-      }
-      const compressedBlob = await new Promise<Blob>((resolve, reject) => {
-        const img = document.createElement('img');
-        const objectUrl = URL.createObjectURL(file);
-        img.src = objectUrl;
-        img.onload = () => {
-          URL.revokeObjectURL(objectUrl);
-          const canvas = document.createElement('canvas');
-          let { width, height } = img;
-          const scale = Math.min(1, 1024 / Math.max(width, height));
-          width = Math.max(1, Math.round(width * scale));
-          height = Math.max(1, Math.round(height * scale));
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            reject(new Error('無法壓縮圖片'));
-            return;
-          }
-          ctx.drawImage(img, 0, 0, width, height);
-          canvas.toBlob((blob) => {
-            if (blob) resolve(blob);
-            else reject(new Error('Canvas toBlob failed'));
-          }, 'image/jpeg', 0.8);
-        };
-        img.onerror = () => { URL.revokeObjectURL(objectUrl); reject(new Error('Image load error')); };
-      });
-
-      const imageUrl = await uploadImageBlob(compressedBlob, file.name);
-      const delivered = await sendLocalMessage({
-        id: crypto.randomUUID(),
-        sender: 'me',
-        imageUrl,
-        timestamp: Date.now(),
-        status: 'sent',
-      });
-      if (!delivered) setNotice('圖片上傳完成，但訊息尚未傳送');
-    } catch (error) {
-      console.error('Image upload failed', error);
-      setNotice(error instanceof Error ? `圖片上傳失敗：${error.message}` : '圖片上傳失敗。');
-    } finally {
-      e.target.value = '';
-      setIsUploading(false);
-    }
-  };
-
   if (status !== 'chatting') return null;
 
   return (
@@ -621,6 +568,7 @@ export function ChatWindow() {
           </button>
         </div>
 
+      {mediaSession && <PeerMediaControls session={mediaSession} disabled={peerLeft || connectionState !== 'p2p'} />}
       {notice && (
         <div role="alert" style={{ padding: '10px 16px', background: '#fff7ed', color: '#9a3412', fontSize: 13 }}>
           {notice} <button onClick={() => setNotice('')} style={{ float: 'right', border: 0, background: 'transparent', cursor: 'pointer' }}>關閉</button>
@@ -665,6 +613,7 @@ export function ChatWindow() {
             )}
           </div>
         ))}
+        {mediaSession && <PeerMediaHistory session={mediaSession} />}
         {peerTyping && (
           <div style={{ alignSelf: 'flex-start', color: '#888', fontSize: 12, padding: '4px 12px' }}>對方正在輸入中...</div>
         )}
@@ -677,10 +626,6 @@ export function ChatWindow() {
       </div>
 
       <div className="chat-composer" style={{ padding: '16px', background: 'white', borderTop: '1px solid #eee', display: 'flex', gap: '8px', alignItems: 'center' }}>
-        <input type="file" ref={fileInputRef} onChange={handleImageUpload} accept="image/*" style={{ display: 'none' }} />
-        <button onClick={() => fileInputRef.current?.click()} style={{ background: '#f5f5f5', border: 'none', borderRadius: '50%', width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--text-secondary)' }} disabled={isUploading}>
-          <ImageIcon size={18} />
-        </button>
         <button onClick={() => setShowTopicCards(true)} style={{ background: '#fef2f2', border: 'none', borderRadius: '50%', width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#ef4444' }}>
           <Sparkles size={18} />
         </button>
