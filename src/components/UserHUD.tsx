@@ -224,8 +224,9 @@ export function UserHUD() {
           ...getClientDeviceDetails(),
           ...(ipLocation ? {
             last_ip: ipLocation.ip,
-            last_ip_location_zh: ipLocation.locationZh,
           } : {}),
+          // Do not show an old network's location when the current lookup failed.
+          last_ip_location_zh: ipLocation?.locationZh ?? null,
           lat: lat === null ? null : Number(lat.toFixed(2)),
           lng: lng === null ? null : Number(lng.toFixed(2)),
           location_updated_at: new Date().toISOString(),
@@ -369,6 +370,7 @@ export function UserHUD() {
           )}
         </button>
       </div>
+      <p className="peer-ip-disclosure">配對後，對方可查看你的 IP 推估地區（國家及縣市／地區，不顯示完整 IP）。P2P 直連仍可能暴露公網 IP。</p>
       {status === 'waiting' && <div style={{ textAlign: 'center', marginTop: 16, color: 'var(--text-secondary)' }}>{loadingMsg}</div>}
       {errorMsg && <div style={{ textAlign: 'center', marginTop: 16, color: '#ff4d4f', background: 'rgba(255, 77, 79, 0.1)', padding: '12px', borderRadius: '8px', border: '1px solid #ff4d4f' }}>🚨 錯誤：{errorMsg}</div>}
       

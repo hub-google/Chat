@@ -15,6 +15,7 @@ import { PeerMediaControls, PeerMediaHistory } from './PeerMediaPanel';
 import { getUserId } from '../lib/user';
 import Image from 'next/image';
 import { useActionDialog } from './useActionDialog';
+import { PeerLocationBadge, PeerProfileCard, type PeerProfile } from './PeerInfo';
 
 interface Message {
   id: string;
@@ -47,7 +48,7 @@ export function ChatWindow() {
   const [peerLeft, setPeerLeft] = useState(false);
   const [panicMode, setPanicMode] = useState(false);
   const [showSuccessMsg, setShowSuccessMsg] = useState(false);
-  const [peerProfile, setPeerProfile] = useState<{gender: string | null, age: number | null, city: string | null, bio: string | null} | null>(null);
+  const [peerProfile, setPeerProfile] = useState<PeerProfile | null>(null);
   const [peerDistanceKm, setPeerDistanceKm] = useState<number | null>(null);
   
   const rtcManager = useRef<WebRTCManager | null>(null);
@@ -174,21 +175,23 @@ export function ChatWindow() {
   }, []);
 
   useEffect(() => {
-    if (matchId && status === 'chatting') {
-      const fetchProfile = async () => {
-        const userId = await getUserId();
-        const { data: matchData } = await supabase.from('matches').select('participants,distance_km').eq('id', matchId).single();
-        if (matchData) {
-           setPeerDistanceKm(typeof matchData.distance_km === 'number' ? matchData.distance_km : null);
-           const peerId = matchData.participants.find((p: string) => p !== userId);
-           if (peerId) {
-             const { data: profiles } = await supabase.rpc('get_peer_profile', { p_match_id: matchId });
-             if (profiles?.[0]) setPeerProfile(profiles[0]);
-           }
-        }
-      };
-      void fetchProfile();
-    }
+    if (!matchId || status !== 'chatting') return;
+    let active = true;
+    const fetchProfile = async () => {
+      const userId = await getUserId();
+      const { data: matchData } = await supabase.from('matches').select('participants,distance_km').eq('id', matchId).single();
+      if (!active || !matchData?.participants?.includes(userId)) return;
+      setPeerDistanceKm(typeof matchData.distance_km === 'number' ? matchData.distance_km : null);
+      const { data: profiles, error } = await supabase.rpc('get_peer_profile_with_location', { p_match_id: matchId });
+      if (!active) return;
+      if (error) {
+        // Compatibility during database rollback; no raw IP is requested.
+        const { data: fallback } = await supabase.rpc('get_peer_profile', { p_match_id: matchId });
+        if (active && fallback?.[0]) setPeerProfile(fallback[0]);
+      } else if (profiles?.[0]) setPeerProfile(profiles[0]);
+    };
+    void fetchProfile().catch(() => {});
+    return () => { active = false; };
   }, [matchId, status]);
 
 
@@ -562,24 +565,10 @@ export function ChatWindow() {
           <span style={{ fontWeight: 500 }}>
             {connectionState === 'connecting' ? '正在建立連線...' : showSuccessMsg ? '🎉 已配對成功' : '聊天中'}
           </span>
+          <PeerLocationBadge key={matchId} area={peerProfile?.ip_area} />
         </div>
         
-        {peerProfile && (
-          <div className="peer-card" style={{ padding: '16px', margin: '12px 16px', background: 'white', borderRadius: '12px', boxShadow: '0 4px 12px rgba(0,0,0,0.05)', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <div style={{ fontSize: '12px', color: 'var(--text-secondary)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>對方檔案</div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
-            {[
-              peerProfile.gender === 'male' ? '男生' : peerProfile.gender === 'female' ? '女生' : null,
-              peerProfile.age ? `${peerProfile.age} 歲` : null,
-              peerProfile.city,
-              peerDistanceKm === null ? '距離未提供（其中一方未取得定位）' : `距離約 ${peerDistanceKm < 1 ? '< 1' : peerDistanceKm.toFixed(1)} km`
-            ].filter(Boolean).map((item, i) => (
-              <span key={i} style={{ background: '#eff6ff', color: 'var(--color-primary)', padding: '4px 12px', borderRadius: '16px', fontSize: '13px', fontWeight: 500 }}>{item}</span>
-            ))}
-            </div>
-            {peerProfile.bio && <div style={{ fontSize: '14px', color: 'var(--text-primary)', marginTop: '4px', background: '#f8fafc', padding: '10px', borderRadius: '8px', borderLeft: '3px solid var(--color-primary)' }}>「{peerProfile.bio}」</div>}
-          </div>
-        )}
+        {peerProfile && <PeerProfileCard key={matchId} profile={peerProfile} distanceKm={peerDistanceKm} />}
 
         <div className="chat-tools" style={{ display: 'flex', gap: '16px', padding: '12px 16px', background: 'white', borderBottom: '1px solid #eee' }}>
           <button onClick={() => setShowReport(true)} style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', fontSize: '14px' }}>
