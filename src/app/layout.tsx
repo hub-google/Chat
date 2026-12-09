@@ -4,8 +4,8 @@ import { VersionPoller } from '../components/VersionPoller';
 import { OutboxRecovery } from '../components/OutboxRecovery';
 
 export const metadata: Metadata = {
-  title: 'Tunnel - Anonymous Chat',
-  description: 'A highly performant anonymous chatting experience.',
+  title: '聊天怪獸｜匿名聊天室',
+  description: '聊天怪獸提供網頁匿名聊天與即時配對，讓你自在開啟對話。',
   manifest: `${process.env.NEXT_PUBLIC_BASE_PATH || ''}/manifest.json`,
 };
 

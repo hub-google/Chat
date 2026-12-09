@@ -331,7 +331,7 @@ export function UserHUD() {
     <div className="match-lobby" style={{ maxWidth: '600px', margin: '40px auto', padding: '20px', position: 'relative' }}>
       <div className="tunnel-brand" style={{ textAlign: 'center', marginBottom: '30px' }} onDoubleClick={() => setPanicMode(true)}>
         <h1 style={{ fontSize: '2.5rem', background: 'var(--gradient-primary)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', cursor: 'pointer' }}>
-          Tunnel
+          聊天怪獸
         </h1>
         <p style={{ color: 'var(--text-secondary)' }}>純粹匿名，拋開標籤，找回對話的本質。</p>
       </div>

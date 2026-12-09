@@ -1,4 +1,4 @@
-# Tunnel 匿名聊天
+# 聊天怪獸｜匿名聊天
 
 匿名一對一聊天：Next.js 靜態網站、Supabase Auth + 原子配對 RPC、WebRTC P2P 和 PostgreSQL 訊息保存。
 
