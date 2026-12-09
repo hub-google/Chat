@@ -1,6 +1,6 @@
 // Explicit opt-in only: upload a synthetic 16x16 test JPEG; never use chat content or SB.
 import {randomUUID} from 'node:crypto';
-const key=process.env.NEXT_PUBLIC_IMGBB_API_KEY;
+const key=process.env.NEXT_PUBLIC_IMGBB_API_KEY?.trim();
 if(!key)throw Error('ImgBB API key missing');
 const url=new URL('https://api.imgbb.com/1/upload');
 url.searchParams.set('key',key);url.searchParams.set('expiration','5184000');
@@ -8,7 +8,11 @@ const image=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhg
 const form=new FormData();form.append('image',new Blob([image],{type:'image/jpeg'}),'chat-ci-'+randomUUID()+'.jpg');
 const response=await fetch(url,{method:'POST',body:form,signal:AbortSignal.timeout(20000)}).catch(()=>{throw Error('ImgBB network request failed');});
 const data=await response.json().catch(()=>null);
-if(!response.ok||!data?.success||!data?.data?.url)throw Error('ImgBB upload rejected (HTTP '+response.status+')');
+if(!response.ok||!data?.success||!data?.data?.url){
+  const message=String(data?.error?.message??data?.message??'no JSON error message').replaceAll(key,'[redacted]').replace(/https?:\/\/\S+/g,'[redacted URL]').slice(0,300);
+  console.error('IMGBB_LIVE_REJECT '+JSON.stringify({httpStatus:response.status,errorCode:data?.error?.code??null,message}));
+  throw Error('ImgBB upload rejected (HTTP '+response.status+')');
+}
 const direct=new URL(data.data.url);
 if(direct.protocol!=='https:'||direct.hostname!=='i.ibb.co')throw Error('Unexpected ImgBB image URL');
 const download=await fetch(direct,{signal:AbortSignal.timeout(20000)}).catch(()=>{throw Error('ImgBB download network error');});

@@ -34,11 +34,6 @@ jobs:
           path: test-evidence/
           if-no-files-found: warn
           retention-days: 7
-      - name: Opt-in live ImgBB synthetic image upload (no SB)
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[imgbb-live-test]')
-        env:
-          NEXT_PUBLIC_IMGBB_API_KEY: ${{ secrets.NEXT_PUBLIC_IMGBB_API_KEY }}
-        run: node scripts/imgbb_live_smoke.mjs
       - run: npm run lint
       - run: npm run build
         env:
@@ -47,3 +42,17 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
           NEXT_PUBLIC_IMGBB_API_KEY: ${{ secrets.NEXT_PUBLIC_IMGBB_API_KEY }}
           NEXT_PUBLIC_IMGBB_UPLOAD_URL: 'https://api.imgbb.com/1/upload'
+
+  imgbb-live:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[imgbb-live-test]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Diagnose real ImgBB synthetic upload (no SB)
+        env:
+          NEXT_PUBLIC_IMGBB_API_KEY: ${{ secrets.NEXT_PUBLIC_IMGBB_API_KEY }}
+        run: node scripts/imgbb_live_smoke.mjs
