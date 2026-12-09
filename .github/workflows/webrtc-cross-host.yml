@@ -1,10 +1,5 @@
 name: Real cross-host WebRTC (Ubuntu and macOS)
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'scripts/webrtc_cross_host_smoke.mjs'
-      - '.github/workflows/webrtc-cross-host.yml'
   workflow_dispatch:
 permissions:
   contents: read

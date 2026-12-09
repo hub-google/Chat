@@ -1,9 +1,5 @@
 name: CHAT isolated live media acceptance
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/live-media-acceptance.yml'
   workflow_dispatch:
 permissions:
   contents: read

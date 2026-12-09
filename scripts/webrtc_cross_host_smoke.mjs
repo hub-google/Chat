@@ -1,4 +1,4 @@
-import {login} from './live_test_accounts.mjs';
+import {login,readFixture,waitFixture} from './live_test_accounts.mjs';
 import ts from 'typescript';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -10,10 +10,13 @@ const endpoint=process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key=process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const runId=process.env.GITHUB_RUN_ID;
 if(!endpoint||!key||!runId)throw Error('Missing Supabase public settings or GitHub run ID');
-const role=process.env.FIXTURE_ROLE, nonce=process.env.FIXTURE_NONCE;
-const fixtureRoom=process.env.FIXTURE_ROOM;
+const localFixture=process.env.CHAT_FIXTURE_FILE?readFixture():null;
+const role=process.env.FIXTURE_ROLE, nonce=localFixture?.nonce??process.env.FIXTURE_NONCE;
+const fixtureRoom=localFixture?.room??process.env.FIXTURE_ROOM;
 if(!['a','b'].includes(role)||!nonce||!fixtureRoom)throw Error('Missing isolated cross-host fixture');
-const {sb:supabase,user}=await login(role,nonce);
+const account=await login(role,nonce);
+const {sb:supabase,user}=account;
+if(localFixture)await waitFixture(account,fixtureRoom);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn,limit,label,interval=700){
   const end=Date.now()+limit;let last;
