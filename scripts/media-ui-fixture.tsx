@@ -2,7 +2,7 @@
 import { createRoot } from 'react-dom/client';
 import { PeerMedia } from '../src/lib/peerMedia';
 import { PeerMediaControls, PeerMediaHistory } from '../src/components/PeerMediaPanel';
-import { retryImageBackups } from '../src/lib/imageBackup';
+import { queueImageBackup, retryImageBackups } from '../src/lib/imageBackup';
 import { evidenceImage } from '../src/lib/reportEvidence';
 import { supabase } from '../src/lib/supabase';
 import { retryOutbox } from '../src/lib/messageOutbox';
@@ -58,6 +58,37 @@ draw('CHAT IMAGE TEST');
 let clip:File;
 ci.ciMedia={
   ready:true,
+  async prepareReloadRecovery(){
+    assert(!live,'synthetic recovery fixture only');
+    const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(v=>v?resolve(v):reject(Error('JPEG encode failed')),'image/jpeg'));
+    const id=crypto.randomUUID();
+    await queueImageBackup({id,match_id:'ci-reload-room',sender_id:'ci-reload-sender',blob});
+    sessionStorage.setItem('ci-reload-image',id);
+    const before=requests.length;
+    Object.defineProperty(navigator,'onLine',{configurable:true,value:false});
+    try{
+      assert(await retryImageBackups('ci-reload-sender')===1,'offline job missing');
+      assert(requests.length===before,'offline backup attempted network');
+    }finally{Reflect.deleteProperty(navigator,'onLine');}
+    status('PASS：離線圖片已寫入 IndexedDB，未上傳');
+    return {passed:true,offlineRequests:requests.length-before};
+  },
+  async resumeReloadRecovery(){
+    assert(!live,'synthetic recovery fixture only');
+    const id=sessionStorage.getItem('ci-reload-image');
+    assert(id,'reload test marker missing');
+    assert(await retryImageBackups('other-account')===0,'other user can access queued image');
+    assert(Number(requests.length)===0,'other user triggered upload');
+    assert(await retryImageBackups('ci-reload-sender')===1,'persisted job missing after reload');
+    assert(Number(requests.length)===1&&Number(ci.ciOutbox.length)===0,'503 must preserve job without staging');
+    assert(await retryImageBackups('ci-reload-sender')===1,'persisted retry job missing');
+    assert(Number(requests.length)===2&&Number(ci.ciOutbox.length)===1,'recovery handoff failed');
+    assert(ci.ciOutbox[0].id===id&&ci.ciOutbox[0].type==='image','original message identity lost');
+    assert(await retryImageBackups('ci-reload-sender')===0&&Number(requests.length)===2,'completed job uploaded twice');
+    sessionStorage.removeItem('ci-reload-image');
+    status('PASS 11：離線、重新整理、帳號隔離、503 重試，僅交付一次');
+    return {passed:true,reload:true,accountIsolation:true,requests:requests.length,outboxWrites:ci.ciOutbox.length,duplicateUpload:false};
+  },
   async liveAcceptance(){
     assert(live,'live mode not configured');
     const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(v=>v?resolve(v):reject(Error('JPEG encode failed')),'image/jpeg'));

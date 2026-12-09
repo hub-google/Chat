@@ -301,6 +301,21 @@ try {
     fs.writeFileSync('test-evidence/ui-results.json',JSON.stringify(results,null,2));
     console.log('MEDIA_UI_PASS '+name+' '+JSON.stringify(result));
   }
+  if(!live){
+    const offline=await evaluate('window.ciMedia.prepareReloadRecovery()');
+    if(!offline?.passed)throw Error('Offline staging failed');
+    await command('Page.navigate',{url:'http://127.0.0.1:'+uiPort+'/scripts/media-ui-fixture.html?reload-recovery=1'});
+    await until(()=>evaluate("location.search==='?reload-recovery=1' && Boolean(window.ciMedia?.ready)"),'Reloaded media fixture',45000);
+    const recovered=await Promise.race([evaluate('window.ciMedia.resumeReloadRecovery()'),timeout(45000,'reload recovery')]);
+    if(!recovered?.passed)throw Error('Reload recovery failed');
+    await evaluate('scrollTo(0,0);true');
+    await sleep(150);
+    const shot=await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+    fs.writeFileSync('test-evidence/mobile-11-reload-recovery.png',Buffer.from(shot.data,'base64'));
+    results.push({name:'11-reload-recovery',...recovered,offlineRequests:offline.offlineRequests});
+    fs.writeFileSync('test-evidence/ui-results.json',JSON.stringify(results,null,2));
+    console.log('MEDIA_UI_PASS 11-reload-recovery '+JSON.stringify(recovered));
+  }
   for(const width of [320,375,430]){
     await command('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:true});
     await sleep(100);
