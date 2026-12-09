@@ -170,3 +170,5 @@ Verify workflow 會在真實 Chromium 執行實際 PeerMediaPanel + PeerMedia �
 
 
 手機優先驗收：預設 390×844 直向觸控 viewport，A/B 各自截圖；另驗證 320、375、430 寬度及桌面視訊畫面。影音按鈕最小高度 44px，常駐隱私提示可展開；實體 iOS/Android 硬體仍須另驗。
+
+Live acceptance uses four disposable accounts, a service-created private test room (never public matchmaking), actual P2P, ImgBB archive and SB outbox, admin RLS/read and report dismissal; only synthetic test data, clean exact fixture IDs in finally. The test cannot run without the existing service credential. No additional storage or TURN.

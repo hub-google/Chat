@@ -8,6 +8,7 @@ import path from 'node:path';
 import ts from 'typescript';
 import { createServer as createViteServer } from 'vite';
 import react from '@vitejs/plugin-react';
+import {provision,login,ok} from './live_test_accounts.mjs';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const timeout = (ms, label) => new Promise((_, reject) =>
@@ -147,7 +148,10 @@ let chromeFailure = '';
 let chromeStderr = '';
 let socket;
 let uiServer;
+let liveFixture;
+const live=process.env.CHAT_LIVE_ACCEPTANCE==='1';
 try {
+  if(live) liveFixture=await provision(['a','b','outsider','admin']);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const localPort = server.address().port;
   chrome = spawn(browserPath, [
@@ -228,17 +232,44 @@ try {
     JSON.stringify(report.result.value));
   fs.mkdirSync('test-evidence',{recursive:true});
   fs.writeFileSync('test-evidence/protocol-results.json',JSON.stringify(report.result.value,null,2));
-  uiServer=await createViteServer({configFile:false,server:{host:'127.0.0.1',port:0,strictPort:true,hmr:false},plugins:[react(),{name:'isolated-media-test-boundaries',enforce:'pre',resolveId(source,importer){if(source==='./messageOutbox'&&importer?.endsWith('/src/lib/imageBackup.ts'))return '\0ci-outbox';if(source==='./env'&&importer?.endsWith('/src/lib/imageUpload.ts'))return '\0ci-env';},load(id){if(id==='\0ci-outbox')return 'export async function stageMessage(message){globalThis.ciOutbox.push(message);}';if(id==='\0ci-env')return "export const env={IMGBB_API_KEY:'fake-ci-key',IMGBB_UPLOAD_URL:'https://api.imgbb.com/1/upload'};";}}]});
+  const liveUser=live?await login('a',liveFixture.nonce):null;
+  const liveConfig=live?{room:liveFixture.room,a:liveFixture.ids.a,b:liveFixture.ids.b,session:{access_token:liveUser.session.access_token,refresh_token:liveUser.session.refresh_token}}:null;
+  uiServer=await createViteServer({configFile:false,define:{'process.env':'{}'},server:{host:'127.0.0.1',port:0,strictPort:true,hmr:false},plugins:[react(),{name:'isolated-media-test-boundaries',enforce:'pre',resolveId(source,importer){if(!live&&source==='./messageOutbox'&&importer?.endsWith('/src/lib/imageBackup.ts'))return '\0ci-outbox';if(source==='./env'&&(importer?.endsWith('/src/lib/imageUpload.ts')||importer?.endsWith('/src/lib/supabase.ts')))return '\0ci-env';},load(id){if(id==='\0ci-outbox')return 'export async function stageMessage(message){globalThis.ciOutbox.push(message);}';if(id==='\0ci-env')return 'export const env='+JSON.stringify({IMGBB_API_KEY:live?process.env.NEXT_PUBLIC_IMGBB_API_KEY:'fake-ci-key',IMGBB_UPLOAD_URL:'https://api.imgbb.com/1/upload',SUPABASE_URL:live?process.env.NEXT_PUBLIC_SUPABASE_URL:'https://configuration.invalid',SUPABASE_ANON_KEY:live?process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY:'mock'})+';export function getPublicEnvError(){return null;}';}}]});
   await uiServer.listen();
   const uiPort=uiServer.httpServer.address().port;
   await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true,screenWidth:390,screenHeight:844});
   await command('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
+  if(live)await command('Page.addScriptToEvaluateOnNewDocument',{source:'window.ciLiveSetup='+JSON.stringify(liveConfig)+';'});
   await command('Page.navigate',{url:'http://127.0.0.1:'+uiPort+'/scripts/media-ui-fixture.html'});
   const evaluate=async expression=>{const r=await command('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result?.value;};
   const until=async (fn,label,ms=30000)=>{const end=Date.now()+ms;while(Date.now()<end){try{if(await fn())return;}catch{}await sleep(150);}throw Error(label+' timeout');};
   await until(()=>evaluate('Boolean(window.ciMedia?.ready)'), 'UI harness ready',45000);
   const results=[];
-  for(const [name,method] of [['01-image-hidden','imageHidden'],['02-image-revealed-backup','imageRevealed'],['03-video-playback','videoPlayback'],['04-voice-invitation','voiceInvite'],['05-voice-connected','voiceConnected'],['06-video-upgrade-consent','upgradeInvite'],['07-video-connected','videoConnected'],['08-camera-off','cameraOff'],['09-hangup-and-reject-file','hangup']]){
+  if(live){
+    const actual=await Promise.race([evaluate('window.ciMedia.liveAcceptance()'),timeout(90000,'live backup')]);
+    if(!actual?.passed)throw Error('Real backup did not complete');
+    const [peer,outsider,administrator]=await Promise.all(['b','outsider','admin'].map(role=>login(role,liveFixture.nonce)));
+    const read=sb=>sb.from('messages').select('id,sender_id,type,content').eq('match_id',liveFixture.room).eq('id',actual.imageId);
+    const peerRows=ok(await read(peer.sb),'peer image read');
+    if(peerRows.length!==1||peerRows[0].type!=='image'||!peerRows[0].content.startsWith('https://i.ibb.co/'))throw Error('Peer image URL missing');
+    if(ok(await read(outsider.sb),'outsider read').length!==0)throw Error('Outsider read private image');
+    if(ok(await administrator.sb.rpc('is_admin'),'admin role')!==true)throw Error('Fixture admin RLS not active');
+    const adminRows=ok(await read(administrator.sb),'admin image read');
+    if(adminRows.length!==1)throw Error('Administrator image missing');
+    const image=await fetch(peerRows[0].content,{signal:AbortSignal.timeout(15000)});
+    if(!image.ok||!image.headers.get('content-type')?.startsWith('image/'))throw Error('Archived image unavailable');
+    const reportId=crypto.randomUUID();
+    ok(await peer.sb.from('chat_reports').insert({id:reportId,reporter_id:liveFixture.ids.b,target_id:liveFixture.ids.a,match_id:liveFixture.room,reason:'harassment',details:'Automated synthetic CI evidence; not a real report',context_snapshot:[{sender:'peer',imageUrl:peerRows[0].content}]}),'submit report');
+    const reports=sb=>sb.from('chat_reports').select('id,context_snapshot').eq('id',reportId);
+    if(ok(await reports(outsider.sb),'outsider report access').length!==0)throw Error('Report visible to outsider');
+    const reviewed=ok(await reports(administrator.sb),'admin report read');
+    if(reviewed.length!==1||reviewed[0].context_snapshot[0].imageUrl!==peerRows[0].content)throw Error('Admin evidence missing');
+    ok(await administrator.sb.from('chat_reports').update({status:'dismissed'}).eq('id',reportId),'admin dismiss test report');
+    await evaluate("document.getElementById('status').textContent='PASS：真實 P2P → ImgBB → SB 網址 → 管理員及檢舉 RLS 驗收';true");
+    const shot=await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});fs.writeFileSync('test-evidence/live-mobile-backup.png',Buffer.from(shot.data,'base64'));
+    const result={passed:true,actualP2P:true,actualImgBB:true,actualSB:true,peerRead:true,adminRead:true,outsiderDenied:true,reportReview:true,actualSBImageRows:1};
+    fs.writeFileSync('test-evidence/live-result.json',JSON.stringify(result,null,2));console.log('LIVE_MEDIA_PASS '+JSON.stringify(result));
+  } else for(const [name,method] of [['01-image-hidden','imageHidden'],['02-image-revealed-backup','imageRevealed'],['03-video-playback','videoPlayback'],['04-voice-invitation','voiceInvite'],['05-voice-connected','voiceConnected'],['06-video-upgrade-consent','upgradeInvite'],['07-video-connected','videoConnected'],['08-camera-off','cameraOff'],['09-hangup-and-reject-file','hangup']]){
     const result=await Promise.race([evaluate('window.ciMedia.'+method+'()'),timeout(45000,method)]);
     if(result?.passed!==true)throw Error(method+' returned no successful result');
     await sleep(350);
@@ -271,6 +302,7 @@ try {
   if (chromeStderr) console.error('Chrome stderr tail:', chromeStderr);
   process.exitCode = 1;
 } finally {
+  if(liveFixture){try{await liveFixture.cleanup();console.log('LIVE_FIXTURE_CLEANUP_PASS');}catch(e){console.error(e.message);process.exitCode=1;}}
   await uiServer?.close();
   socket?.close();
   chrome?.kill('SIGTERM');

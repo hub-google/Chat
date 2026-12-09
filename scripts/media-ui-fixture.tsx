@@ -4,13 +4,17 @@ import { PeerMedia } from '../src/lib/peerMedia';
 import { PeerMediaControls, PeerMediaHistory } from '../src/components/PeerMediaPanel';
 import { retryImageBackups } from '../src/lib/imageBackup';
 import { evidenceImage } from '../src/lib/reportEvidence';
+import { supabase } from '../src/lib/supabase';
+import { retryOutbox } from '../src/lib/messageOutbox';
+const live=(window as unknown as {ciLiveSetup?:{room:string;a:string;b:string;session:{access_token:string;refresh_token:string}}}).ciLiveSetup;
+if(live){const r=await supabase.auth.setSession(live.session);if(r.error)throw r.error;}
 
 const ci=globalThis as typeof globalThis & {ciOutbox: Array<{id:string;content:string;type:string}>;ciMedia?:Record<string,unknown>};
 ci.ciOutbox=[];
 const requests: Array<{expiration:string|null;name:string;size:number}>=[];
 const realFetch=window.fetch.bind(window);
 let failOnce=true;
-window.fetch=async(input,init)=>{
+if(!live)window.fetch=async(input,init)=>{
   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url,location.href);
   if(url.hostname==='api.imgbb.com'){
     const form=init?.body as FormData;
@@ -37,9 +41,9 @@ function file(side:string,f:File){
 const NativeRTC=window.RTCPeerConnection;
 window.RTCPeerConnection=class extends NativeRTC{constructor(){super({iceServers:[]});}};
 const a=new RTCPeerConnection(),b=new RTCPeerConnection();
-const ma=new PeerMedia(a.createDataChannel('media-v1',{ordered:true}),'ci-room:ci-sender');
+const ma=new PeerMedia(a.createDataChannel('media-v1',{ordered:true}),live?live.room+':'+live.a:'ci-room:ci-sender');
 const mb=await new Promise<PeerMedia>((resolve,reject)=>{
-  b.ondatachannel=e=>resolve(new PeerMedia(e.channel,'ci-room:ci-receiver'));
+  b.ondatachannel=e=>resolve(new PeerMedia(e.channel,live?live.room+':'+live.b:'ci-room:ci-receiver'));
   void (async()=>{await a.setLocalDescription(await a.createOffer());await until(()=>a.iceGatheringState==='complete','offer ICE');await b.setRemoteDescription(a.localDescription!);await b.setLocalDescription(await b.createAnswer());await until(()=>b.iceGatheringState==='complete','answer ICE');await a.setRemoteDescription(b.localDescription!);})().catch(reject);
 });
 createRoot(document.getElementById('root')!).render(<div className="peers">
@@ -53,6 +57,17 @@ draw('CHAT IMAGE TEST');
 let clip:File;
 ci.ciMedia={
   ready:true,
+  async liveAcceptance(){
+    assert(live,'live mode not configured');
+    const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(v=>v?resolve(v):reject(Error('JPEG encode failed')),'image/jpeg'));
+    file('a',new File([blob],'synthetic.jpg',{type:'image/jpeg'}));
+    await until(()=>ma.snapshot().items.length===1&&mb.snapshot().items.length===1,'live image delivered');
+    await retryImageBackups(live.a);await retryOutbox(live.a);
+    const imageId=ma.snapshot().items[0].id;
+    const r=await supabase.from('messages').select('id,content').eq('match_id',live.room).eq('id',imageId).single();
+    assert(!r.error&&r.data?.content?.startsWith('https://i.ibb.co/'),'actual image archive missing');
+    status('PASS：圖片 P2P 送達並寫入真實 ImgBB、SB');return {passed:true,imageId};
+  },
   async imageHidden(){
     const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(v=>v?resolve(v):reject(Error('JPEG encode failed')),'image/jpeg'));
     file('a',new File([blob],'test.jpg',{type:'image/jpeg'}));
