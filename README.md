@@ -24,7 +24,7 @@ npm run lint
 npm run build
 ```
 
-`main`：測試分支，自動部署到 [GitHub Pages](https://hub-google.github.io/Chat/)；不會導向 Cloudflare。  
+`main`：測試分支，自動部署到 [GitHub Pages](https://lab-google.github.io/Chat/)；不會導向 Cloudflare。  
 `release`：正式分支，只有更新此分支才觸發 [Cloudflare Pages](https://chat.monsterport.com/) 正式部署。  
 `master`：舊分支，已不再作為 Cloudflare 正式部署來源；不要再將變更部署到此分支。  
 這兩個網站都是 Next.js 靜態輸出，不使用 Cloudflare Workers。
@@ -85,7 +85,7 @@ Supabase 設定：開啟 Anonymous Sign-Ins，將 `NEXT_PUBLIC_SUPABASE_URL` 與
 
 ## CHAT Cloudflare 靜態站與入口 WAF（2026-11-18）
 
-- 正式域名：`https://chat.monsterport.com`；DNS 是橘雲代理 CNAME `monsterport-chat.pages.dev`，Pages 專案 `monsterport-chat` 只由 GitHub `hub-google/Chat` 的 `release` 正式分支建置（Next.js `output: export`，無 Cloudflare Workers、Pages Functions）。
+- 正式域名：`https://chat.monsterport.com`；DNS 是橘雲代理 CNAME `monsterport-chat.pages.dev`，Pages 專案 `monsterport-chat` 只由 GitHub `lab-google/Chat` 的 `release` 正式分支建置（Next.js `output: export`，無 Cloudflare Workers、Pages Functions）。
 - WAF（歷史設計）：`(http.host eq "chat.monsterport.com" and ip.src in $chat_blocked_ips)` 規則已停用，避免顯示 CHAT 專用封鎖頁。
 - `scripts/tunnel_waf_sync.sql` 僅保留為歷史紀錄；2026-11-19 的 `scripts/tunnel_shadow_ip_matching.sql` 已移除 WAF 同步觸發器並停用對應 pg_cron。**不得重新啟動入口硬封鎖。**
 - 現行隱性配對限制不需要 Cloudflare WAF API Token；管理員在 CHAT 後台封鎖 IP 即由資料庫立即生效。
@@ -96,7 +96,7 @@ Supabase 設定：開啟 Anonymous Sign-Ins，將 `NEXT_PUBLIC_SUPABASE_URL` 與
 
 ## 2026-11-18 部署規範（以此為準）
 
-- 只更新 `main`：GitHub Pages 測試站 `https://hub-google.github.io/Chat/`，不會變更 Cloudflare 正式站。
+- 只更新 `main`：GitHub Pages 測試站 `https://lab-google.github.io/Chat/`，不會變更 Cloudflare 正式站。
 - 只有合併至 `release` 才會更新 `https://chat.monsterport.com/`，Cloudflare 專案的 production branch 已調為 `release`，preview deployments 關閉。
 - GitHub Actions `.github/workflows/deploy.yml` 僅在 `main` push 觸發，並在部署後測試管理後台路由；`.github/workflows/verify.yml` 驗證 `main` 及要合併進 `release` 的 PR。
 - `main` 已移除從 GitHub Pages 強制跳轉 Cloudflare 的程式，測試站可以直接瀏覽。
@@ -116,7 +116,7 @@ Supabase 設定：開啟 Anonymous Sign-Ins，將 `NEXT_PUBLIC_SUPABASE_URL` 與
 
 這個專案沿用 Google reCAPTCHA，不使用 Cloudflare Turnstile。Supabase Auth 並不原生支援 Google reCAPTCHA，所以 CHAT 透過獨立的 Supabase Edge Function 驗證 Google Token，再由 `fn_match_user` **後端**檢查是否具有有效憑證。此限制只影響 CHAT 配對，不改變其他共用 Supabase 網站的登入流程。
 
-1. 在 Google reCAPTCHA v3 控制台找到既有網站金鑰／私密金鑰，確認授權的網域包括 `hub-google.github.io` 與 `chat.monsterport.com`。僅 v3 分數型金鑰可直接使用此版本（不支援 v2 或 Enterprise-only API 格式）。
+1. 在 Google reCAPTCHA v3 控制台找到既有網站金鑰／私密金鑰，確認授權的網域包括 `lab-google.github.io` 與 `chat.monsterport.com`。僅 v3 分數型金鑰可直接使用此版本（不支援 v2 或 Enterprise-only API 格式）。
 2. **公開網站金鑰**：直接存放在 `private.tunnel_recaptcha_config.site_key`，前端從登入後的 `tunnel_chat_recaptcha_status` 取得，**不需要再設定 GitHub Secrets 或 Cloudflare Pages 環境變數**。
 3. **Google 私密金鑰**：透過已授權的 Supabase SQL 工具使用 `vault.create_secret(..., 'chat_recaptcha_secret_key', ...)` 直接寫入加密 Vault；Edge Function 透過限定 `service_role` 才能執行的 `tunnel_chat_recaptcha_get_secret` 讀取，不公開、不提交 GitHub。舊有 Edge Function 環境變數仍可作為備援。
 4. **驗收後才開啟**：在 Supabase SQL Editor 執行 `UPDATE private.tunnel_recaptcha_config SET enabled=true WHERE singleton;`。未設定金鑰或未驗收時請保持 `enabled=false`，否則會阻斷所有正常使用者配對。要停用只改成 `enabled=false`，不須更動其他專案。

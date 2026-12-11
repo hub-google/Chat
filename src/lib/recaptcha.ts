@@ -48,7 +48,7 @@ export async function ensureChatRecaptcha(userId: string): Promise<void> {
 
   // Only the GitHub Pages main test site opts in to the server-enforced
   // CAPTCHA cohort. Release users are not enrolled until global activation.
-  if (window.location.hostname === 'hub-google.github.io' &&
+  if (window.location.hostname === 'lab-google.github.io' &&
       window.location.pathname.startsWith('/Chat')) {
     const { error: enrollmentError } =
       await supabase.rpc('tunnel_chat_recaptcha_test_enroll');
