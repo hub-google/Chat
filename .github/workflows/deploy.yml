@@ -76,13 +76,13 @@ jobs:
         run: |
           set -euo pipefail
           curl --fail --location --retry 5 --retry-delay 3 --max-time 30 \
-            --output /tmp/chat-main-admin.html 'https://hub-google.github.io/Chat/admin/moderation/'
+            --output /tmp/chat-main-admin.html 'https://lab-google.github.io/Chat/admin/moderation/'
           test -s /tmp/chat-main-admin.html
           grep -q '<html' /tmp/chat-main-admin.html
           ! grep -q 'chat-canonical-host' /tmp/chat-main-admin.html
           for route in '' 'admin/' 'admin/analytics/' 'admin/reports/'; do
             curl --fail --location --retry 5 --retry-delay 3 --max-time 30 \
-              --output /tmp/chat-main-route.html "https://hub-google.github.io/Chat/${route}"
+              --output /tmp/chat-main-route.html "https://lab-google.github.io/Chat/${route}"
             test -s /tmp/chat-main-route.html
             grep -q '<html' /tmp/chat-main-route.html
           done
