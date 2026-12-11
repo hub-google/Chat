@@ -2,10 +2,10 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.111.0";
 
 const allowedOrigins = new Set([
-  "https://hub-google.github.io",
+  "https://lab-google.github.io",
   "https://chat.monsterport.com",
 ]);
-const allowedHosts = new Set(["hub-google.github.io", "chat.monsterport.com"]);
+const allowedHosts = new Set(["lab-google.github.io", "chat.monsterport.com"]);
 const jsonHeaders = { "Content-Type": "application/json", "Cache-Control": "no-store" };
 
 function respond(status: number, payload: unknown, origin: string | null): Response {
